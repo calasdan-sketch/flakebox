@@ -15,6 +15,14 @@ inputs:
     description: "Executed runs (skips excluded) before a test can be called flaky; passed to `flakebox report --min-runs`"
     required: false
     default: "5"
+  min-evidence:
+    description: >-
+      `weak` (default), `likely` or `confirmed`; passed to
+      `flakebox report/quarantine --min-evidence`. `likely` stops a test
+      that went from always-passing to always-failing (a regression) from
+      being called flaky.
+    required: false
+    default: "weak"
   fail-on-flaky:
     description: >-
       Fail the step when flaky tests are detected that are not yet
@@ -131,9 +139,10 @@ runs:
       shell: bash
       env:
         FB_MIN_RUNS: ${{ inputs.min-runs }}
+        FB_MIN_EVIDENCE: ${{ inputs.min-evidence }}
       run: |
-        python3 -m flakebox report --min-runs="$FB_MIN_RUNS" >> "$GITHUB_STEP_SUMMARY"
-        N_NEW=$(python3 -m flakebox report --format json --min-runs="$FB_MIN_RUNS" | python3 -c "
+        python3 -m flakebox report --min-runs="$FB_MIN_RUNS" --min-evidence="$FB_MIN_EVIDENCE" >> "$GITHUB_STEP_SUMMARY"
+        N_NEW=$(python3 -m flakebox report --format json --min-runs="$FB_MIN_RUNS" --min-evidence="$FB_MIN_EVIDENCE" | python3 -c "
         import json, sys
         flaky = json.load(sys.stdin)['flaky']
         print(sum(1 for t in flaky if not t['quarantined']))
@@ -148,10 +157,11 @@ runs:
       shell: bash
       env:
         FB_MIN_RUNS: ${{ inputs.min-runs }}
+        FB_MIN_EVIDENCE: ${{ inputs.min-evidence }}
         FB_QUARANTINE_OUTPUT: ${{ inputs.quarantine-output }}
       run: |
         mkdir -p -- "$(dirname -- "$FB_QUARANTINE_OUTPUT")"
-        python3 -m flakebox quarantine --format json --min-runs="$FB_MIN_RUNS" > "$FB_QUARANTINE_OUTPUT"
+        python3 -m flakebox quarantine --format json --min-runs="$FB_MIN_RUNS" --min-evidence="$FB_MIN_EVIDENCE" > "$FB_QUARANTINE_OUTPUT"
         echo "quarantine set written to $FB_QUARANTINE_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Export history (optional)

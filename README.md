@@ -200,6 +200,27 @@ into a DB never makes old runs look recent.
 The flake rate is failures ÷ executed runs; the `runs` column is
 executed runs. History lives in SQLite (`--db` to override).
 
+### Flake evidence (0.5)
+
+"It passed once and failed once" is weak evidence. A test that passed
+for 40 builds and has failed the last 3 is a **regression**, not a flake;
+quarantining it hides a real bug. Every flaky row therefore carries:
+
+- **evidence** - `confirmed` (it passed *and* failed on the same commit,
+  or in one report: pytest/surefire retries), `likely` (it flipped between
+  pass and fail 2+ times), or `weak` (exactly one flip, labelled
+  `regression?` or `fixed?` by which way it went).
+- **95% range** - the Wilson score interval for the true failure rate, so
+  1 failure in 5 runs reads as "4%-62%", not a confident 20%.
+
+`--min-evidence likely|confirmed` (also an Action input) keeps weaker
+tests out of the flaky table and out of `quarantine`; they are listed
+under "Not enough evidence" instead. The default stays `weak`, the 0.4
+behaviour, so nothing changes until you opt in. Maven surefire's
+`<flakyFailure>`/`<flakyError>` (a test that failed then passed on
+retry) is recorded as a real failure plus the pass in the same run, which
+is `confirmed` evidence.
+
 ### Quarantine modes
 
 The generated pytest plugin reads `flakebox_quarantine.json` (the sorted

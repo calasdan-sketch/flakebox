@@ -28,7 +28,7 @@ from . import junit as junit_mod
 from . import quarantine as quar_mod
 from . import store as store_mod
 
-VERSION = "0.4.4"
+VERSION = "0.5.0"
 
 
 def default_db() -> str:
@@ -152,11 +152,22 @@ def _pct(f: float) -> str:
     return f"{f:.0%}"
 
 
+def _evidence_text(s: dict) -> str:
+    """`confirmed (same commit)`, `likely (3 flips)`, or `weak (regression?)`:
+    how sure the report is, in words."""
+    if s["evidence"] == detect_mod.CONFIRMED:
+        return "confirmed (passed and failed on one commit)"
+    if s["evidence"] == detect_mod.LIKELY:
+        return f"likely ({s['flips']} flips)"
+    return f"weak ({s['pattern']}?)"
+
+
 def cmd_report(args) -> int:
     conn = _db(args.db)
     try:
         a = detect_mod.analyze(conn, args.min_runs, args.stable_runs,
-                               retire_after=args.retire_after)
+                               retire_after=args.retire_after,
+                               min_evidence=args.min_evidence)
     finally:
         conn.close()
     if args.format == "json":
@@ -165,15 +176,26 @@ def cmd_report(args) -> int:
     print(f"\n# Flakebox report ({args.db or default_db()})\n")
     if a["flaky"]:
         print("## Flaky (pass AND fail - quarantine candidates)")
-        print("| test | flake rate | fails/passes | runs |")
-        print("|---|---|---|---|")
+        print("| test | flake rate | 95% range | fails/passes | runs "
+              "| evidence |")
+        print("|---|---|---|---|---|---|")
         for s in a["flaky"]:
             q = " \U0001f512" if s["quarantined"] else ""
             print(f"| `{s['test_id']}` | {_pct(s['flake_rate'])} | "
-                  f"{s['failures']}/{s['passes']} | {s['runs']} |{q}")
+                  f"{_pct(s['rate_low'])}-{_pct(s['rate_high'])} | "
+                  f"{s['failures']}/{s['passes']} | {s['runs']} | "
+                  f"{_evidence_text(s)} |{q}")
         print()
     else:
         print("No flaky tests detected. \U0001f389\n")
+    if a["below_evidence"]:
+        print(f"## Not enough evidence for flaky (--min-evidence "
+              f"{args.min_evidence}): one pass/fail change only - a "
+              f"regression or a fix, not a flake")
+        for s in a["below_evidence"]:
+            print(f"- `{s['test_id']}` ({s['pattern']}: {s['failures']} "
+                  f"failures, {s['passes']} passes, 1 change)")
+        print()
     if a["broken"]:
         print("## Consistently failing (broken, not flaky - fix, don't quarantine)")
         for s in a["broken"]:
@@ -206,7 +228,8 @@ def cmd_quarantine(args) -> int:
     conn = _db(args.db)
     try:
         a = detect_mod.analyze(conn, args.min_runs, args.stable_runs,
-                               retire_after=args.retire_after)
+                               retire_after=args.retire_after,
+                               min_evidence=args.min_evidence)
         new = [s["test_id"] for s in a["flaky"]
                if store_mod.quarantine_add(conn, s["test_id"],
                                            reason="auto: flaky")]
@@ -277,6 +300,9 @@ def cmd_history(args) -> int:
     if s["runs"] < args.min_runs:
         status += (f" (only {s['runs']} executed runs; report needs "
                    f"{args.min_runs})")
+    if status.startswith((detect_mod.FLAKY, detect_mod.RECOVERED)):
+        rate += (f" [{_pct(s['rate_low'])}-{_pct(s['rate_high'])} at 95%], "
+                 f"evidence: {_evidence_text(s)}")
     flags = ("".join([" [quarantined]" if s["quarantined"] else "",
                       " [retired: absent from the newest runs]"
                       if s["retired"] else ""]))
@@ -360,6 +386,16 @@ def build_parser() -> argparse.ArgumentParser:
                              "retired (deleted/renamed): listed apart, "
                              f"not counted (default {detect_mod.RETIRE_AFTER}; "
                              "0 disables)")
+    detect.add_argument("--min-evidence", choices=detect_mod.EVIDENCE_LEVELS,
+                        default=detect_mod.WEAK,
+                        help="how much proof a pass-and-fail test needs to be "
+                             "called flaky: weak = it passed and failed "
+                             "(default, the 0.4 behaviour); likely = it "
+                             "flipped between pass and fail 2+ times, so a "
+                             "single pass-then-fail regression (or a fix) is "
+                             "not a flake; confirmed = it both passed and "
+                             "failed on the SAME commit or in one report "
+                             "(retry evidence)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("record", parents=[common],

@@ -143,12 +143,13 @@ def test_history(conn: sqlite3.Connection, test_id: str,
     """One test's results, newest run first (see NEWEST_FIRST)."""
     cur = conn.cursor()
     cur.execute(
-        "SELECT r.outcome, r.duration_ms, runs.commit_sha, runs.created_at"
+        "SELECT r.outcome, r.duration_ms, runs.commit_sha, runs.created_at,"
+        " r.run_id"
         " FROM results r JOIN runs ON r.run_id = runs.id"
         f" WHERE r.test_id = ? ORDER BY {NEWEST_FIRST} LIMIT ?",
         (test_id, limit))
-    return [{"outcome": o, "duration_ms": d, "commit": c, "at": t}
-            for o, d, c, t in cur.fetchall()]
+    return [{"outcome": o, "duration_ms": d, "commit": c, "at": t,
+             "run": rid} for o, d, c, t, rid in cur.fetchall()]
 
 
 def recent_run_ids(conn: sqlite3.Connection, n: int) -> list[int]:

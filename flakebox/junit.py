@@ -123,6 +123,22 @@ def parse_bytes(raw: bytes, path: str = "", warn=_warn) -> list[dict]:
             outcome, message = ERROR, (el.get("message", "") or "")[:500]
         else:
             outcome, message = PASSED, ""
+            # Maven surefire (rerunFailingTestsCount) writes a test that
+            # failed and then passed on retry as ONE passing testcase
+            # carrying <flakyFailure>/<flakyError> children. Each is a real
+            # failure of the same code in the same run: record it, so the
+            # pass-on-retry signal is not lost (it is the strongest flake
+            # evidence there is - see detect.evidence()).
+            for child in tc:
+                if child.tag in ("flakyFailure", "flakyError"):
+                    results.append({
+                        "test_id": tid,
+                        "outcome": FAILED if child.tag == "flakyFailure"
+                        else ERROR,
+                        "duration_ms": duration_ms(
+                            child.get("time"), f"{path} testcase {tid}",
+                            warn),
+                        "message": (child.get("message", "") or "")[:500]})
         results.append({"test_id": tid, "outcome": outcome,
                         "duration_ms": ms, "message": message})
     return results

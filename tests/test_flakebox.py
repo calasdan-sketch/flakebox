@@ -1518,6 +1518,15 @@ class TestStorePragmas(unittest.TestCase):
             conn.close()
 
 
+def legacy_view(analysis: dict) -> dict:
+    """analyze() without the evidence fields added in 0.5 (flips, wilson
+    range, ...), which the per-test oracle below predates."""
+    extra = ("flips", "same_commit_flip", "evidence", "pattern",
+             "rate_low", "rate_high")
+    return {b: [{k: v for k, v in s.items() if k not in extra} for s in rows]
+            for b, rows in analysis.items() if b != "below_evidence"}
+
+
 def reference_analyze(conn, min_runs=5, stable_runs=10, window=50,
                       retire_after=3):
     """Independent per-test (N+1) implementation of the detection rules
@@ -1645,7 +1654,7 @@ class TestAnalyzeBatchEquivalence(unittest.TestCase):
         try:
             new = detect_mod.analyze(conn, **self.KW)
             old = reference_analyze(conn, **self.KW)
-            self.assertEqual(new, old)
+            self.assertEqual(legacy_view(new), old)
             # sanity: the fixture actually exercises every bucket
             self.assertTrue(new["flaky"])
             self.assertTrue(new["broken"])
@@ -1654,7 +1663,7 @@ class TestAnalyzeBatchEquivalence(unittest.TestCase):
             # retirement is a knob: 0 disables it and everything is live
             live = detect_mod.analyze(conn, retire_after=0, **self.KW)
             self.assertEqual(live["retired"], [])
-            self.assertEqual(live, reference_analyze(conn, retire_after=0, **self.KW))
+            self.assertEqual(legacy_view(live), reference_analyze(conn, retire_after=0, **self.KW))
         finally:
             conn.close()
 
@@ -1805,9 +1814,9 @@ class TestRecencyOrder(unittest.TestCase):
             try:
                 a = detect_mod.analyze(conn, **kw)
                 # the batched query and the per-test oracle agree on this DB
-                self.assertEqual(a, reference_analyze(conn, **kw), name)
+                self.assertEqual(legacy_view(a), reference_analyze(conn, **kw), name)
                 live = detect_mod.analyze(conn, retire_after=0, **kw)
-                self.assertEqual(live, reference_analyze(
+                self.assertEqual(legacy_view(live), reference_analyze(
                     conn, retire_after=0, **kw), name)
                 histories[name] = {
                     tid: [h["commit"] for h in
