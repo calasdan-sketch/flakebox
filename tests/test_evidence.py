@@ -161,6 +161,12 @@ class TestAnalyzeEvidence(unittest.TestCase):
             for k in ("flips", "evidence", "pattern", "rate_low", "rate_high"):
                 self.assertEqual(h[k], s[k], (s["test_id"], k))
 
+    def test_regression_names_the_first_failing_commit(self):
+        a = detect_mod.analyze(self.conn, retire_after=0)
+        by = {s["test_id"]: s for s in a["flaky"]}
+        self.assertEqual(by["t::regressed"]["first_failing_commit"], "c8")
+        self.assertIsNone(by["t::flaky"]["first_failing_commit"])
+
     def test_range_contains_the_rate(self):
         for s in detect_mod.analyze(self.conn, retire_after=0)["flaky"]:
             self.assertLessEqual(s["rate_low"], s["flake_rate"])
@@ -230,7 +236,7 @@ class TestCli(unittest.TestCase):
         self.assertIn("95% range", out)
         self.assertIn("likely (6 flips)", out)
         self.assertIn("Not enough evidence", out)
-        self.assertIn("regression", out)
+        self.assertIn("failing since commit c8", out)
 
     def test_quarantine_respects_min_evidence(self):
         c, out, _ = cli("--db", self.db, "quarantine", "--format", "json",

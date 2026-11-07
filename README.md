@@ -219,7 +219,13 @@ under "Not enough evidence" instead. The default stays `weak`, the 0.4
 behaviour, so nothing changes until you opt in. Maven surefire's
 `<flakyFailure>`/`<flakyError>` (a test that failed then passed on
 retry) is recorded as a real failure plus the pass in the same run, which
-is `confirmed` evidence.
+is `confirmed` evidence. A test that looks like a regression shows the
+commit where it started failing (`first_failing_commit`).
+
+Caveat: "same commit" cannot tell a flake from an environment difference.
+If one commit runs on several OSes or Python versions and a test fails
+only on one, that reads as `confirmed`. Give each matrix leg its own
+`db-key` (see the Action notes) so legs do not share a history.
 
 ### Quarantine modes
 

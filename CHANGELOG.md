@@ -15,6 +15,7 @@ Added (all additive; defaults reproduce 0.4.x verdicts):
   evidence" (markdown) and are not quarantined.
 - Maven surefire `<flakyFailure>` / `<flakyError>` children are recorded as
   failures alongside the final pass (same-run retry evidence).
+- `first_failing_commit` for regression-looking tests.
 - `store.test_history()` entries gain a `run` key.
 
 Changed:

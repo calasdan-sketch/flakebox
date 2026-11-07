@@ -1522,7 +1522,7 @@ def legacy_view(analysis: dict) -> dict:
     """analyze() without the evidence fields added in 0.5 (flips, wilson
     range, ...), which the per-test oracle below predates."""
     extra = ("flips", "same_commit_flip", "evidence", "pattern",
-             "rate_low", "rate_high")
+             "rate_low", "rate_high", "first_failing_commit")
     return {b: [{k: v for k, v in s.items() if k not in extra} for s in rows]
             for b, rows in analysis.items() if b != "below_evidence"}
 

@@ -153,6 +153,19 @@ def _decorate(s: dict, outcomes: list[str], groups) -> None:
     lo, hi = wilson(s["failures"], s["runs"])
     s["rate_low"], s["rate_high"] = round(lo, 4), round(hi, 4)
     s.update(evidence(outcomes, groups))
+    s["first_failing_commit"] = None
+    if s["pattern"] == "regression" and groups is not None:
+        # outcomes are newest first: the oldest failure of the trailing
+        # fail streak is where it started breaking (skips don't count)
+        first = None
+        for o, g in zip(outcomes, groups):
+            if o == "skipped":
+                continue
+            if o == "passed":
+                break
+            first = g
+        if isinstance(first, str):
+            s["first_failing_commit"] = first
 
 
 def summarize(conn, test_id: str, window: int = 50,

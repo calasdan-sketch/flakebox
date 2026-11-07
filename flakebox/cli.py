@@ -193,8 +193,10 @@ def cmd_report(args) -> int:
               f"{args.min_evidence}): one pass/fail change only - a "
               f"regression or a fix, not a flake")
         for s in a["below_evidence"]:
+            since = (f", failing since commit {s['first_failing_commit']}"
+                     if s.get("first_failing_commit") else "")
             print(f"- `{s['test_id']}` ({s['pattern']}: {s['failures']} "
-                  f"failures, {s['passes']} passes, 1 change)")
+                  f"failures, {s['passes']} passes, 1 change{since})")
         print()
     if a["broken"]:
         print("## Consistently failing (broken, not flaky - fix, don't quarantine)")
