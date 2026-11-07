@@ -194,19 +194,19 @@ def write_pytest(out_dir: str, test_ids: list[str],
     written = []
     jp = os.path.join(out_dir, "flakebox_quarantine.json")
     ids = sorted(set(test_ids))
-    with open(jp, "w", encoding="utf-8") as f:
-        # no timestamp: regenerating an unchanged set writes the same bytes
-        doc = {"tests": ids, "mode": mode, "count": len(ids)}
-        kept = {t: e for t, e in sorted((entries or {}).items())
-                if t in set(ids) and e}
-        if kept:    # owner / expiry, only when there are any
-            doc["entries"] = kept
-        json.dump(doc, f, indent=2)
-        f.write("\n")
+    # no timestamp: regenerating an unchanged set writes the same bytes.
+    # Written whole-file-or-not-at-all: a CI job that reads these while
+    # another step regenerates them must not see half a JSON document.
+    doc = {"tests": ids, "mode": mode, "count": len(ids)}
+    kept = {t: e for t, e in sorted((entries or {}).items())
+            if t in set(ids) and e}
+    if kept:    # owner / expiry, only when there are any
+        doc["entries"] = kept
+    from .store import write_text_atomic
+    write_text_atomic(jp, json.dumps(doc, indent=2) + "\n")
     written.append(jp)
     pp = os.path.join(out_dir, "flakebox_quarantine.py")
-    with open(pp, "w", encoding="utf-8") as f:
-        f.write(PYTEST_PLUGIN)
+    write_text_atomic(pp, PYTEST_PLUGIN)
     written.append(pp)
     return written
 

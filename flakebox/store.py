@@ -61,9 +61,7 @@ def check_existing(db_path: str) -> None:
         raise NotFlakeboxDB("the file is empty")
     if not os.path.isfile(db_path):
         return  # a directory and the like: connect() reports it
-    from pathlib import Path
-    uri = Path(db_path).absolute().as_uri() + "?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
+    conn = _open_ro(db_path)
     try:
         names = {row[0] for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -90,6 +88,97 @@ def connect(db_path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA journal_mode=WAL")
     return conn
+
+
+def _open_ro(db_path: str, copied: bool = False) -> sqlite3.Connection:
+    """A read-only connection. A database in WAL mode needs a -shm file
+    next to it, which a read-only folder cannot hold ("attempt to write a
+    readonly database"): then a private copy is read instead."""
+    from pathlib import Path
+    uri = Path(db_path).absolute().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("SELECT count(*) FROM sqlite_master").fetchall()
+    except sqlite3.OperationalError as e:
+        conn.close()
+        if copied or ("readonly" not in str(e)
+                      and "unable to open" not in str(e)):
+            raise
+        return _open_ro(_private_copy(db_path), copied=True)
+    return conn
+
+
+def connect_readonly(db_path: str) -> sqlite3.Connection:
+    """Open an existing database without writing to it (a CI artifact on
+    a read-only mount, a file owned by another user). Nothing is created,
+    migrated or switched to WAL. A database written by an older flakebox
+    that still needs its one-time upgrade cannot be read this way."""
+    conn = _open_ro(db_path)
+    runs = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
+    quar = {row[1] for row in conn.execute("PRAGMA table_info(quarantine)")}
+    if not {"report_sha", "env"} <= runs or not {"owner", "expires_at"} <= quar:
+        conn.close()
+        raise sqlite3.DatabaseError(
+            "it is read-only and was written by an older flakebox, which "
+            "needs a one-time upgrade: copy it somewhere writable and run "
+            "flakebox there")
+    return conn
+
+
+def _private_copy(db_path: str) -> str:
+    """A copy of the database (and its -wal file, if any) in a fresh
+    temporary folder that is removed when the program exits."""
+    import atexit
+    import shutil
+    import tempfile
+    folder = tempfile.mkdtemp(prefix="flakebox-ro-")
+    atexit.register(shutil.rmtree, folder, True)
+    copy = os.path.join(folder, "history.db")
+    shutil.copyfile(db_path, copy)
+    if os.path.isfile(db_path + "-wal"):
+        shutil.copyfile(db_path + "-wal", copy + "-wal")
+    return copy
+
+
+def write_text_atomic(path: str, text: str) -> None:
+    """Write `text` (UTF-8, LF line ends on every OS) so that a reader
+    never sees half a file: a temporary file in the same folder, then
+    os.replace. A target that is not a plain file (a pipe, /dev/stdout) is
+    written directly. On Windows os.replace fails while another program
+    holds the target open; that is an ordinary OSError for the caller."""
+    import tempfile
+    data = text.encode("utf-8")
+    if os.path.lexists(path) and (os.path.islink(path)
+                                  or not os.path.isfile(path)):
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        return
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".flakebox-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            mode = os.stat(path).st_mode & 0o777
+        except OSError:
+            mode = 0o666 & ~_umask()
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _umask() -> int:
+    old = os.umask(0)
+    os.umask(old)
+    return old
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -464,9 +553,7 @@ def export_data(conn: sqlite3.Connection) -> dict:
 
 def export_file(conn: sqlite3.Connection, path: str) -> dict:
     data = export_data(conn)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-        f.write("\n")
+    write_text_atomic(path, json.dumps(data, indent=1) + "\n")
     return data
 
 

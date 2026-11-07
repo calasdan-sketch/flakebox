@@ -34,8 +34,7 @@ from . import safe
 from . import stat as stat_mod
 from . import triage as triage_mod
 from . import store as store_mod
-
-VERSION = "0.6.0"
+from . import __version__ as VERSION
 
 
 def default_db() -> str:
@@ -69,7 +68,7 @@ class _NoDatabase(Exception):
     """A command that reads history was pointed at a file that is not there."""
 
 
-def _existing_db(path: str | None):
+def _existing_db(path: str | None, readonly: bool = False):
     """Open a DB that must already exist. `report`, `quarantine`,
     `history`, `export` and `unquarantine` used to create an empty one at
     a mistyped --db and answer "No flaky tests detected" - a gate that
@@ -84,6 +83,10 @@ def _existing_db(path: str | None):
             store_mod.check_existing(path)
         except store_mod.NotFlakeboxDB as e:
             raise _NotFlakebox(path, str(e)) from None
+    if readonly and path != ":memory:" and not os.access(path, os.W_OK):
+        # report / history / export / triage only read: a database on a
+        # read-only mount (or owned by someone else) is still usable
+        return store_mod.connect_readonly(path)
     return store_mod.connect(path)
 
 
@@ -358,7 +361,7 @@ def _left_out(scope: dict) -> str:
 
 
 def cmd_report(args) -> int:
-    conn = _existing_db(args.db)
+    conn = _existing_db(args.db, readonly=True)
     try:
         a = detect_mod.analyze(conn, args.min_runs, args.stable_runs,
                                retire_after=args.retire_after,
@@ -704,7 +707,7 @@ def cmd_triage(args) -> int:
     path = args.db or default_db()
     conn = None
     if path == ":memory:" or os.path.exists(path):
-        conn = _existing_db(args.db)   # a foreign file is still an error
+        conn = _existing_db(args.db, readonly=True)   # a foreign file is still an error
     try:
         t = triage_mod.triage(conn, results, min_runs=args.min_runs,
                               retire_after=args.retire_after,
@@ -726,7 +729,7 @@ def cmd_triage(args) -> int:
 
 
 def cmd_history(args) -> int:
-    conn = _existing_db(args.db)
+    conn = _existing_db(args.db, readonly=True)
     try:
         scope = store_mod.apply_scope(conn, branch=args.branch,
                                       since_days=args.since_days,
@@ -840,7 +843,7 @@ def cmd_prune(args) -> int:
 
 
 def cmd_export(args) -> int:
-    conn = _existing_db(args.db)
+    conn = _existing_db(args.db, readonly=True)
     try:
         try:
             data = store_mod.export_file(conn, args.out)
@@ -1072,7 +1075,7 @@ def _pipe_gone(exc: BaseException) -> bool:
     """Did the reader of our stdout go away?
 
     POSIX raises BrokenPipeError (EPIPE). Windows reports the same thing as
-    a plain OSError with errno EINVAL and no file name (measured on Windows
+    a plain OSError with errno EINVAL and no file name (reported for Windows
     11 / Python 3.11: errno 22, winerror None), raised by the FLUSH rather
     than by the print, and it fails a second time at interpreter exit
     (status 120) unless fd 1 is pointed at the null device first."""
@@ -1122,13 +1125,25 @@ def main(argv=None) -> int:
               f"/ flakebox import first)", file=sys.stderr)
         return 2
     except sqlite3.DatabaseError as e:
+        why = str(e)
+        if "readonly" in why:
+            why = ("the file is read-only, and this command changes it "
+                   "(report, history, export and triage only read)")
         print(f"error: cannot use database "
-              f"{safe.text(args.db or default_db())}: {e}", file=sys.stderr)
+              f"{safe.text(args.db or default_db())}: {safe.text(why)}",
+              file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
     except OSError as e:
         if _pipe_gone(e):
             return _broken_pipe()
-        raise
+        # a read-only home folder, a full disk, a path that is a file:
+        # one line, not a traceback
+        where = f" ({safe.text(e.filename)})" if e.filename else ""
+        print(f"error: {safe.text(e.strerror or e)}{where}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

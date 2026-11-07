@@ -4,6 +4,44 @@
 
 Benchmark: `python benchmarks/accuracy.py --check` (see README).
 
+### Round 4 (still 0.6.0): the first hour of someone who installs it
+
+Fixed
+- **A read-only or unusable home folder was a traceback.** Any operating-
+  system error that was not a closed pipe (a home that is a file, a full
+  disk, a permission error) ended in a Python traceback. It is now one
+  `error:` line and exit 2; Ctrl-C is exit 130 with no traceback.
+- **`report`, `history`, `export` and `triage` failed on a database you
+  cannot write to** ("attempt to write a readonly database"), though they
+  only read. They now open it read-only (a WAL database in a read-only
+  folder is read from a temporary copy). A command that changes history
+  says the file is read-only.
+- **The source distribution could not pass its own tests**: `benchmarks/`
+  and `CHANGELOG.md` were missing from it (the CI "run the tests from the
+  sdist" step would have failed). `MANIFEST.in` now ships them.
+- A half-written `flakebox_quarantine.json` / export file could be read by
+  the next CI step; both are now written to a temporary file and moved into
+  place, with LF line ends on every OS.
+
+Added
+- `--junit -` reads the report from standard input (`record`, `triage`).
+- A report over 512 MB is refused with one line instead of being read
+  into memory.
+- `flakebox.__version__` (one place for the version; `cli.VERSION` is the
+  same value).
+- Package metadata: author, Changelog URL, "Beta" and "Framework :: Pytest"
+  classifiers.
+- `docs/ROUND4.md` (panel findings, 26 scored ideas, what was not tested)
+  and `PUBLISH-CHECKLIST.md`.
+
+Changed
+- Behaviour: an unexpected `OSError` used to propagate (two tests asserted
+  that); it is now exit 2 with a message.
+- README: honest about which version PyPI has (0.4.5; 0.6.0 is unpublished),
+  the Windows status (not run), speed numbers, and no `py.typed`.
+- Datadog's cell in the comparison now says it tags tests with code owners
+  (page re-read 2026-11-07).
+
 ### Round 3 (still 0.6.0)
 
 Fixed

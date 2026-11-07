@@ -70,15 +70,16 @@ class TestWindowsClosedPipe(unittest.TestCase):
                 self.assertEqual((rc, gone), (0, [1]))
 
     def test_einval_off_windows_is_still_an_error(self):
+        # round 4: an error, but one line and exit 2, not a traceback
         gone: list[int] = []
-        with self.assertRaises(OSError):
-            self._call_raising(False, _einval(), gone)
+        rc = self._call_raising(False, _einval(), gone)
+        self.assertEqual(rc, 2)
         self.assertEqual(gone, [])
 
     def test_einval_naming_a_file_is_not_a_pipe(self):
         gone: list[int] = []
-        with self.assertRaises(OSError):
-            self._call_raising(True, _einval("somefile.txt"), gone)
+        rc = self._call_raising(True, _einval("somefile.txt"), gone)
+        self.assertEqual(rc, 2)
         self.assertEqual(gone, [])
 
     def _call_raising(self, windows, exc, gone):
@@ -86,7 +87,7 @@ class TestWindowsClosedPipe(unittest.TestCase):
                 mock.patch.object(cli_mod, "_broken_pipe", lambda: (gone.append(1), 0)[1]), \
                 mock.patch.object(sys, "stdout", _DeadPipe(exc)):
             with mock.patch.object(cli_mod, "cmd_report", lambda a: print("hello") or 0):
-                rc = cli_mod.main(["report"])  # noqa: F841
+                return cli_mod.main(["report"])
 
 
 if __name__ == "__main__":

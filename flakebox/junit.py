@@ -238,9 +238,26 @@ def parse_bytes(raw: bytes, path: str = "", warn=_warn,
     return collapse(entries, pytest_style, duplicate_passes_are_reruns)
 
 
+MAX_REPORT_BYTES = 512 * 1024 * 1024   # a JUnit report is read whole
+
+
+class ReportTooBig(ValueError):
+    pass
+
+
 def read(path: str) -> bytes:
-    with open(path, "rb") as f:
-        return f.read()
+    """The report's bytes. `-` reads standard input. A report over
+    MAX_REPORT_BYTES is refused (it is held in memory and parsed whole)."""
+    if path == "-":
+        data = sys.stdin.buffer.read(MAX_REPORT_BYTES + 1)
+    else:
+        with open(path, "rb") as f:
+            data = f.read(MAX_REPORT_BYTES + 1)
+    if len(data) > MAX_REPORT_BYTES:
+        raise ReportTooBig(
+            f"the report is larger than {MAX_REPORT_BYTES // 2**20} MB; "
+            f"split it or record the shards separately")
+    return data
 
 
 def parse(path: str, warn=_warn) -> list[dict]:

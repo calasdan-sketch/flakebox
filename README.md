@@ -12,13 +12,15 @@ told when they're stable enough to come back.
 
 ## Quick start (60 seconds, synthetic example)
 
-> The proof, outage, scope and cost features below are 0.6.0, which is
-> unreleased: install from this repository
-> (`pip install git+https://github.com/calasdan-sketch/flakebox`) until it
-> is on PyPI. See `CHANGELOG.md`.
+> **Which version do you get?** PyPI has 0.4.5 (checked 2026-11-07); the
+> proof, outage, scope, cost, triage and stdin features below are 0.6.0,
+> which is not published yet. Until it is, install from this repository:
+> `pip install git+https://github.com/calasdan-sketch/flakebox`. Until
+> then the `pip install "flakebox>=0.6"` line below stops with "no matching
+> distribution" (0.4.5 would give different output). See `CHANGELOG.md`.
 
 ```bash
-pip install flakebox
+pip install "flakebox>=0.6"   # not on PyPI yet: see the note above
 # two synthetic CI reports of the same commit: run 1 had a failing login
 # test and a Maven Surefire test that needed its built-in retry; run 2 was
 # the re-run that went green (the retry happened again)
@@ -176,7 +178,7 @@ page does not describe it, not that it is impossible.
 | Failure grouping | normalized messages | AI clustering by stack trace | AI root-cause categories | — | — | — |
 | Tells a new break from a flake | yes (change point) | "broken" tests defined; onset not described | — | — | — | n/a |
 | Confidence interval on the rate | yes (Wilson) | not mentioned | — | — | — | n/a |
-| Quarantine owner and expiry | yes | not mentioned | — | — | TTL expiry | n/a |
+| Quarantine owner and expiry | yes | not mentioned | tests tagged with code owners; expiry not described | — | TTL expiry | n/a |
 | PR comment on a failure | text for your own step | yes (comments on flaky failures) | yes | yes | Slack, annotations | no |
 | Ignores whole-run CI outages | yes (share of tests failed) | yes ([Infrastructure Failure Protection](https://docs.trunk.io/flaky-tests/infrastructure-failure-protection)) | — | — | — | n/a |
 | Branch-scoped detection | yes (`--branch`) | yes ([branch scoping](https://docs.trunk.io/flaky-tests/detection)) | — | — | — | n/a |
@@ -193,10 +195,13 @@ the quarantine without sending test data anywhere.
 
 ## Install
 
-Zero dependencies — Python 3.10+ stdlib only.
+Zero dependencies — Python 3.10+ stdlib only. Tested here on 3.11, 3.12
+and 3.13 (Linux); 3.10 and Windows/macOS are only exercised by the CI
+workflow in this repository, which has not been seen to run.
 
 ```bash
-pip install flakebox
+pip install git+https://github.com/calasdan-sketch/flakebox   # 0.6.0
+# once 0.6.0 is on PyPI:  pip install flakebox
 flakebox --version
 ```
 
@@ -207,6 +212,9 @@ Source and issues: https://github.com/calasdan-sketch/flakebox
 ```bash
 # in CI, after your test step (pytest --junitxml=reports/junit.xml):
 flakebox record --junit reports/junit.xml --commit="$GITHUB_SHA"
+
+# a report can also come from standard input (`-`), e.g. from a runner that
+# prints JUnit: some-test-runner --junit | flakebox record --junit - --commit="$SHA"
 
 # what is flaky?
 flakebox report
@@ -253,6 +261,15 @@ cannot be created, an integer option that reaches the database
 stores (-9223372036854775808 to 9223372036854775807), and a `--commit`,
 `--branch` or `--test` that is not valid UTF-8 text (a stray byte in the
 command line).
+
+`report`, `history`, `export` and `triage` only read, so they also work on
+a database you cannot write to (a read-only mount, someone else's file); a
+database in WAL mode on a read-only folder is read from a temporary copy.
+Commands that change the history say so and exit 2. A report larger than
+512 MB is refused. Any other operating-system error (a home folder that is a
+file, a full disk) is one `error:` line and exit 2, Ctrl-C is exit 130.
+`quarantine -o` and `export --out` write the whole file or leave the old one
+in place, so a step that reads them never sees half a file.
 
 `report`, `quarantine`, `history`, `export` and `unquarantine` need a
 database that exists: a mistyped `--db` is `error: no flakebox database
@@ -641,7 +658,17 @@ requires it.
   report adds it again.
 - **Speed.** A suite of twenty thousand tests recorded 40 times (800,000 results) takes about 15 s for
   `report` on the machine this was measured on; the work is per test, not
-  cached.
+  cached. Round 4 measured three thousand tests recorded 120 times (360,000
+  results, a 29 MB file): `report` 8-9 s, `history --test` 0.5 s, recording
+  one 3,000-test report 0.6 s. Most of the `report` time is one SQL window
+  query; `prune --keep-runs 50` is the cure until that is made faster.
+- **Windows and macOS were not run by the author of 0.6.0.** The code
+  avoids shells, signals and POSIX-only calls, writes UTF-8 with LF line
+  ends and has tests that simulate a closed Windows pipe, but a real
+  Windows run has not been seen by anyone reading this. The CI workflow
+  (`.github/workflows/ci.yml`) is the first place that will tell.
+- **No type information is shipped** (no `py.typed`): the code is not
+  checked by a type checker, so it does not claim to be typed.
 - **A first-ever build with an empty report fails the Action's report
   step**: nothing was recorded, so there is no database to report on
   (`error: no flakebox database`). The next build that runs tests creates it.
@@ -651,14 +678,18 @@ requires it.
 ```bash
 python3 -m unittest discover -s tests   # no network, stdlib only
 python3 -m pytest -q                    # same suite
+python3 benchmarks/accuracy.py --check  # the accuracy numbers (about 20 s)
 ```
+
+(The source distribution carries `benchmarks/`, so its own tests pass.)
 
 No PyYAML anywhere (the tests read `action.yml` with a tiny flat reader
 and prove `import flakebox` works with `yaml` blocked). Tests point
 `HOME`/`USERPROFILE`/`APPDATA` at a throwaway directory, so they never
 touch your real `~/.flakebox`. A few tests drive real `pytest` as a
 subprocess to prove the mapped `--deselect` ids and the generated plugin
-work on parametrised ids (skipped when pytest is not installed). Runs on Windows 11: stdout/stderr are
+work on parametrised ids (skipped when pytest is not installed). On a
+Windows console (designed for, not run here): stdout/stderr are
 reconfigured to replace unencodable characters (the report's emoji on a
 cp1252 console), and every text file is opened as UTF-8.
 
