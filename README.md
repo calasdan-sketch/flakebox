@@ -12,40 +12,63 @@ told when they're stable enough to come back.
 
 ## Quick start (60 seconds, synthetic example)
 
-> The proof, failure-mode and safe-output features below are 0.5.0, which
-> is unreleased: install from this repository
+> The proof, outage, scope and cost features below are 0.6.0, which is
+> unreleased: install from this repository
 > (`pip install git+https://github.com/calasdan-sketch/flakebox`) until it
 > is on PyPI. See `CHANGELOG.md`.
 
 ```bash
 pip install flakebox
-# record two CI runs of the same commit (here: a re-run that went green)
+# two synthetic CI reports of the same commit: run 1 had a failing login
+# test and a Maven Surefire test that needed its built-in retry; run 2 was
+# the re-run that went green (the retry happened again)
+cat > run1.xml <<'EOF'
+<testsuite name="demo">
+  <testcase classname="tests.test_api" name="test_login" time="1.2">
+    <failure message="ConnectionError: port 5432 refused after 30.2s"/>
+  </testcase>
+  <testcase classname="tests.test_api" name="test_logout" time="0.1"/>
+  <testcase classname="com.acme.CartTest" name="checkout" time="0.4">
+    <flakyFailure message="expected: 200 but was: 503"/>
+  </testcase>
+</testsuite>
+EOF
+cat > run2.xml <<'EOF'
+<testsuite name="demo">
+  <testcase classname="tests.test_api" name="test_login" time="1.2"/>
+  <testcase classname="tests.test_api" name="test_logout" time="0.1"/>
+  <testcase classname="com.acme.CartTest" name="checkout" time="0.4">
+    <flakyFailure message="expected: 200 but was: 503"/>
+  </testcase>
+</testsuite>
+EOF
 flakebox record --junit run1.xml --commit=abc123
 flakebox record --junit run2.xml --commit=abc123
 flakebox report
 ```
 
-Output on that synthetic pair of reports (one test failed in run 1 only,
-one Maven Surefire test needed its built-in retry in both runs):
+The first part of what the last command prints (a `Cost` line and the
+proof legend follow):
 
 ```
 ## Flaky (pass AND fail - quarantine candidates)
 | test | flake rate | fails/passes | runs | proof | top failure |
 |---|---|---|---|---|---|
-| `tests.test_api::test_login` | 50% | 1/1 | 2 | same commit | ConnectionError: port N refused after Ns |
-| `com.acme.CartTest::checkout` | 0% | 0/2 | 2 | passed on retry x2 | expected: 200 but was: 503 |
+| `tests.test_api::test_login` | 50% (9-91%) | 1/1 | 2 | same commit | ConnectionError: port N refused after Ns |
+| `com.acme.CartTest::checkout` | 0% (0-66%) | 0/2 | 2 | passed on retry x2 | expected: 200 but was: 503 |
 ```
 
 (`checkout` never ended red - its rate is 0% - but the runner had to
-retry it in both runs.) Two runs were enough: the same code gave both
-answers, so no amount of
-extra history could make these tests less flaky (see
-[Proof of flakiness](#proof-of-flakiness)). Without proof, a test needs
-`--min-runs` (5) executed runs before it is called flaky.
+retry it in both runs. The interval is a 95% Wilson interval: two runs
+cannot tell 50% from 9% or 91%.) Two runs were enough: the same code gave
+both answers, so no amount of extra history could make these tests less
+flaky (see [Proof of flakiness](#proof-of-flakiness)). Without proof, a
+test needs `--min-runs` (5) executed runs before it is called flaky. The
+test suite runs this block and compares its output with the table above.
 
 ## New in 0.6.0 (unreleased): the numbers
 
-Re-run it: `python benchmarks/accuracy.py --check` (seeded, about 10 s,
+Re-run it: `python benchmarks/accuracy.py --check` (seeded, about 20 s,
 output committed in `benchmarks/RESULTS.txt`). 400 simulated tests of each
 kind with known ground truth, 60 runs each; "legacy" is the 0.5 rule (a
 pass and a failure in the window = flaky, ten passes = stable).
@@ -59,6 +82,8 @@ pass and a failure in the window = flaky, ten passes = stable).
 | still-flaky quarantined tests told "release" | 35.5% | 15.2% |
 | retry-masked flake (pytest-rerunfailures) seen in one run | 0% | 100% |
 | always-red test with `--reruns` misread as flaky | 100% | 0% |
+| healthy tests called flaky after 3 CI outages + green re-runs | 99% | 0% |
+| real flakes still found in that suite | 96% | 97% |
 
 What the table does not say: it is a simulation, so it shows the rules
 separate the cases, not how common each case is in your suite. A flake
@@ -99,6 +124,41 @@ of still-flaky tests are still told "release".
   `concurrency`, `shared-state`, `time-or-random`) from the message text:
   a hint, `unknown` when nothing matches.
 
+- **CI outages are not evidence.** A run in which half or more of at
+  least twenty executed tests failed (a database down, a broken runner) is left out of
+  every verdict, `report` names it, and `triage` refuses to judge a report
+  like that (it exits 1 under `--exit-code`: the build stays red). Without
+  this, an outage plus the re-run that went green made every test of the
+  suite "proven flaky, same commit" and `quarantine` skipped them all.
+  `--outage-share 0.8` changes the line, `0` turns it off. Trunk documents
+  the same idea as [Infrastructure Failure
+  Protection](https://docs.trunk.io/flaky-tests/infrastructure-failure-protection).
+  Only whole-run outages are recognised: an outage that fails 30% of the
+  tests looks like 30% flaky tests.
+- **Scope.** `--branch main` (only runs recorded with that `--branch`) and
+  `--since-days 14` on `report`, `quarantine`, `history`, `triage`: "what
+  is flaky on main this fortnight". Runs recorded without a branch are
+  left out when `--branch` is given. The scope applies to everything the
+  command decides, including `quarantine --auto-release` and
+  `unquarantine --all-stable`: a test that is stable on main is released
+  even if it still flakes on other branches.
+- **What flakes cost.** `report` adds one line: of the newest 50 runs,
+  how many ended red and how many of those had no failing test except
+  flaky or quarantined ones, and the tests that were the only failure in
+  the most runs. JSON: `impact`, and `red_runs` / `red_alone` per flaky
+  test. (Trunk's dashboard shows the same kind of number, "PRs impacted by
+  flaky tests", per its [overview](https://docs.trunk.io/flaky-tests/overview).)
+- **`flakebox prune --keep-runs 200`** (or `--older-than-days 90`, which
+  still keeps the newest `--keep-runs`, default 100): the database no
+  longer grows forever. `--dry-run` first; `--vacuum` shrinks the file.
+  The quarantine set is never touched.
+- A test whose id is empty or longer than 4096 characters is skipped with
+  a warning (a stray `<testcase/>`, or a hostile report); `import` refuses
+  such an id.
+- `triage` no longer says "BROKEN, re-running will not help" for a test
+  that has failed once or twice and never passed (a new test): that is
+  "not enough history".
+
 ## How it compares
 
 Only what each project documents; follow the links. "—" means the linked
@@ -118,13 +178,18 @@ page does not describe it, not that it is impossible.
 | Confidence interval on the rate | yes (Wilson) | not mentioned | — | — | — | n/a |
 | Quarantine owner and expiry | yes | not mentioned | — | — | TTL expiry | n/a |
 | PR comment on a failure | text for your own step | yes (comments on flaky failures) | yes | yes | Slack, annotations | no |
+| Ignores whole-run CI outages | yes (share of tests failed) | yes ([Infrastructure Failure Protection](https://docs.trunk.io/flaky-tests/infrastructure-failure-protection)) | — | — | — | n/a |
+| Branch-scoped detection | yes (`--branch`) | yes ([branch scoping](https://docs.trunk.io/flaky-tests/detection)) | — | — | — | n/a |
+| Impact numbers (builds hit) | red runs, red only by flakes | PRs impacted / rescued | — | — | — | n/a |
 | Ticketing, dashboards | no | yes | yes | yes | — | no |
+
+The three new rows were checked against Trunk's pages only (read on the
+day they were added); the Datadog, Buildkite and flakewall pages were not
+re-read for them, so their cells are "—", not "no".
 
 The hosted tools do much more around the workflow (PR comments, tickets,
 ownership, dashboards); flakebox is for teams that want the detection and
 the quarantine without sending test data anywhere.
-
-## Install
 
 ## Install
 
@@ -164,6 +229,12 @@ flakebox quarantine --format json
 flakebox unquarantine --test "pkg.Class::test_x"
 flakebox history --test "pkg.Class::test_x"   # per-test run history, same
                                               # thresholds/status words as report
+
+# only what is flaky on main in the last two weeks
+flakebox report --branch main --since-days 14
+
+# keep the database small: newest 200 runs only (look first with --dry-run)
+flakebox prune --keep-runs 200 --dry-run
 
 # carry the history around (CI artifact -> laptop, job -> aggregator):
 flakebox export --out flakebox-export.json
@@ -214,8 +285,8 @@ three of them in a row retire the whole suite, and `report` says "No flaky
 tests detected". `record` prints a warning on stderr and exits 0, so a
 build that really ran no tests (docs only) is not failed. `--allow-empty`
 records the report anyway; it then counts like any other run. Empty runs
-that an earlier flakebox recorded stay in the history (there is no
-command to delete a run) and stop mattering once `--retire-after` (3) real
+that an earlier flakebox recorded stay in the history (`flakebox prune`
+deletes old runs) and stop mattering once `--retire-after` (3) real
 runs have followed, or at once with `--retire-after 0`.
 
 `flakebox quarantine` is idempotent and safe to run on every build: it
@@ -558,6 +629,19 @@ requires it.
   jest `retryTimes`, ...) is not recognised as a retry; whatever they write
   as the final result is recorded.
 - **Failure modes fold text, they do not cluster** (see above).
+- **The outage line is a judgement call.** Half of at least twenty tests is
+  this project's choice, not a published figure; a suite that is more than
+  half red on every run has no counted runs at all (`report` says so
+  instead of "No flaky tests detected"), and a real break that fails more
+  than half the suite is not counted as evidence until it is fixed or the
+  line is moved. `--model legacy` applies the same filter; `--outage-share
+  0` is the way to get the 0.5 numbers.
+- **`prune` deletes history for good** (no undo; `export` first if in
+  doubt). A pruned run's report hash is gone, so re-recording that same
+  report adds it again.
+- **Speed.** A suite of twenty thousand tests recorded 40 times (800,000 results) takes about 15 s for
+  `report` on the machine this was measured on; the work is per test, not
+  cached.
 - **A first-ever build with an empty report fails the Action's report
   step**: nothing was recorded, so there is no database to report on
   (`error: no flakebox database`). The next build that runs tests creates it.

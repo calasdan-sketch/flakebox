@@ -1643,6 +1643,8 @@ def legacy_view(analysis):
     family."""
     out = {}
     for bucket, rows in analysis.items():
+        if bucket in ("scope", "impact"):   # round 3: not per-test lists
+            continue
         if bucket == "regressed":
             assert not rows, "the legacy model never reports a regression"
             continue
@@ -1650,7 +1652,8 @@ def legacy_view(analysis):
         for s in rows:
             s = {k: v for k, v in s.items()
                  if k not in ("rate_low", "rate_high", "change",
-                             "stable_needed", "quarantine_expired")}
+                             "stable_needed", "quarantine_expired",
+                             "red_runs", "red_alone")}
             s["failure_modes"] = [
                 {k: v for k, v in m.items() if k != "family"}
                 for m in s["failure_modes"]]
@@ -1781,9 +1784,12 @@ class TestAnalyzeBatchEquivalence(unittest.TestCase):
             conn.set_trace_callback(None)
             conn.close()
         # 1 batched history query + quarantine set + newest run ids +
-        # commits of the retired tests' last runs: constant, never per test
-        self.assertLessEqual(len(calls), 5,
-                             f"expected ~4 queries, got {len(calls)}")
+        # commits of the retired tests' last runs, plus the run scope
+        # (temp table, outage scan) and the cost summary: constant, never
+        # per test
+        self.assertLessEqual(len(calls), 16,
+                             f"expected a constant ~14 queries, got "
+                             f"{len(calls)}")
 
     def test_fewer_queries_than_old_logic(self):
         db = make_equivalence_db(mktemp())
@@ -2596,8 +2602,8 @@ class TestDbFlagPosition(unittest.TestCase):
         self.assertIn("--db works before or after the subcommand", parser.format_help())
         subs = next(a for a in parser._actions
                     if isinstance(a, argparse_sub_type())).choices
-        self.assertEqual(sorted(subs), ["export", "history", "import", "quarantine",
-                                        "record", "renew", "report", "triage",
+        self.assertEqual(sorted(subs), ["export", "history", "import", "prune",
+                                        "quarantine", "record", "renew", "report", "triage",
                                         "unquarantine"])
         for name, sub in subs.items():
             self.assertIn("--db", sub.format_help(), name)

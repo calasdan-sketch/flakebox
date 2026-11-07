@@ -95,6 +95,41 @@ def _short(text: str) -> str:
     return text if len(text) <= 30 else text[:27] + "..."
 
 
+def _share(text: str) -> float:
+    """argparse `type` for a share of the tests, 0 to 1."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"invalid number: {_short(text)!r}") from None
+    if not 0 <= value <= 1:      # also rejects nan
+        raise argparse.ArgumentTypeError(
+            f"{_short(text)} is not between 0 and 1")
+    return value
+
+
+def _age_days(text: str) -> float:
+    """argparse `type` for a number of days (finite, positive, small
+    enough that the cut-off is still a date)."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"invalid number: {_short(text)!r}") from None
+    if not 0 < value <= 36500:   # also rejects nan and inf
+        raise argparse.ArgumentTypeError(
+            f"{_short(text)} is not between 0 and 36500 days")
+    return value
+
+
+def _scope_kw(args) -> dict:
+    """The run filters every detection command shares."""
+    return {"branch": getattr(args, "branch", None),
+            "since_days": getattr(args, "since_days", None),
+            "outage_share": getattr(args, "outage_share",
+                                    store_mod.OUTAGE_SHARE)}
+
+
 def _int64(text: str) -> int:
     """argparse `type` for an integer that reaches the database. SQLite
     stores 64 bits; binding a bigger Python int is an OverflowError, which
@@ -218,6 +253,12 @@ def cmd_record(args) -> int:
     rerun = (f", {n_rerun} passed only on a retry (flaky)" if n_rerun else "")
     print(f"recorded run {run_id}: {len(results)} tests, "
           f"{n_fail} failed/error{rerun}")
+    out = triage_mod.outage_of(results)
+    if out:
+        print(f"warning: {out['failed']} of {out['executed']} tests failed: "
+              f"this looks like a CI outage, so reports leave run {run_id} "
+              f"out (flakebox report --outage-share 0 counts it)",
+              file=sys.stderr)
     return 0
 
 
@@ -297,13 +338,32 @@ def _unquarantine_cmd(test_id: str, fallback: str) -> str:
     return f"flakebox unquarantine --test {quoted}"
 
 
+def _left_out(scope: dict) -> str:
+    """One line naming the runs the verdicts did not use, '' when none."""
+    bits = []
+    outs = scope.get("outages") or []
+    if outs:
+        names = ", ".join(
+            f"run {o['run_id']} (commit {safe.md_code(o['commit'] or '-')}, "
+            f"{o['failed']} of {o['executed']} tests failed)"
+            for o in outs[:5])
+        more = f" and {len(outs) - 5} more" if len(outs) > 5 else ""
+        bits.append(f"{len(outs)} run(s) left out as CI outages: "
+                    f"{names}{more}")
+    if scope.get("branch") is not None:
+        bits.append(f"only runs on branch {safe.text(scope['branch'])}")
+    if scope.get("since_days") is not None:
+        bits.append(f"only the last {scope['since_days']:g} day(s)")
+    return "; ".join(bits)
+
+
 def cmd_report(args) -> int:
     conn = _existing_db(args.db)
     try:
         a = detect_mod.analyze(conn, args.min_runs, args.stable_runs,
                                retire_after=args.retire_after,
                                use_commits=not args.ignore_commits,
-                               model=args.model)
+                               model=args.model, **_scope_kw(args))
         n_runs = store_mod.run_count(conn)
         a["quarantine_expired"] = [
             e for e in store_mod.quarantined(conn) if store_mod.expired(e)]
@@ -316,6 +376,13 @@ def cmd_report(args) -> int:
     if not n_runs:
         print("No runs recorded yet: nothing to analyze "
               "(flakebox record --junit FILE adds one).\n")
+        return 0
+    note = _left_out(a["scope"])
+    if note:
+        print(f"Not counted: {note}.\n")
+    if a["scope"]["in_scope"] == 0:
+        print("No recorded run is in scope, so there is nothing to "
+              "analyze (see above; --outage-share 0 counts every run).\n")
         return 0
     if a["flaky"]:
         print("## Flaky (pass AND fail - quarantine candidates)")
@@ -336,6 +403,19 @@ def cmd_report(args) -> int:
                   "run - flaky whatever the run count._\n")
     else:
         print("No flaky tests detected. \U0001f389\n")
+    cost = a["impact"]
+    if cost["red_runs"] and a["flaky"]:
+        print(f"_Cost, newest {cost['runs']} run(s): {cost['red_runs']} "
+              f"ended red; {cost['red_only_flaky']} of those had no failing "
+              f"test except ones listed as flaky or quarantined._")
+        top = sorted((s for s in a["flaky"] if s["red_alone"]),
+                     key=lambda s: (-s["red_alone"], -s["red_runs"],
+                                    s["test_id"]))[:5]
+        for s in top:
+            print(f"- {safe.md_code(s['test_id'])}: failed in "
+                  f"{s['red_runs']} red run(s), the only failure in "
+                  f"{s['red_alone']}")
+        print()
     if a["regressed"]:
         print("## Regressed (was passing, failing since - a break, "
               "not a flake: fix it, don't quarantine)")
@@ -398,7 +478,7 @@ def cmd_quarantine(args) -> int:
         a = detect_mod.analyze(conn, args.min_runs, args.stable_runs,
                                retire_after=args.retire_after,
                                use_commits=not args.ignore_commits,
-                               model=args.model)
+                               model=args.model, **_scope_kw(args))
         released = []
         if args.auto_release:
             released = [s["test_id"] for s in a["stable"]
@@ -501,7 +581,7 @@ def cmd_unquarantine(args) -> int:
             a = detect_mod.analyze(conn, args.min_runs, args.stable_runs,
                                    retire_after=args.retire_after,
                                    use_commits=not args.ignore_commits,
-                                   model=args.model)
+                                   model=args.model, **_scope_kw(args))
             group = a["stable"] if args.all_stable else [
                 s for s in a["retired"] if s["quarantined"]]
             released = [s["test_id"] for s in group
@@ -566,6 +646,17 @@ def _triage_row(f: dict) -> str:
 def render_triage(t: dict) -> str:
     fails = t["failures"]
     lines = [MARKER]
+    if t.get("outage"):
+        o = t["outage"]
+        lines.append(f"### Flakebox: {o['failed']} of {o['executed']} tests "
+                     f"failed - this looks like a CI outage")
+        lines.append("\nWhen most of the suite fails at once the cause is "
+                     "usually the environment (a service down, a broken "
+                     "runner or dependency), not those tests. Flakebox is "
+                     "not judging individual failures in this report and "
+                     "will not count it as evidence. Fix the environment "
+                     "and re-run.")
+        return "\n".join(lines) + "\n"
     if not fails:
         lines.append("### Flakebox: no failures in this report")
         if t["retried"]:
@@ -619,7 +710,7 @@ def cmd_triage(args) -> int:
                               retire_after=args.retire_after,
                               stable_runs=args.stable_runs,
                               use_commits=not args.ignore_commits,
-                              model=args.model)
+                              model=args.model, **_scope_kw(args))
     finally:
         if conn is not None:
             conn.close()
@@ -627,7 +718,9 @@ def cmd_triage(args) -> int:
         print(json.dumps(t, indent=2))
     else:
         sys.stdout.write(render_triage(t))
-    if args.exit_code and t["failures"] and not t["all_known"]:
+    # an outage report is red and judged nothing: never a green gate
+    if args.exit_code and (t.get("outage")
+                           or (t["failures"] and not t["all_known"])):
         return 1
     return 0
 
@@ -635,7 +728,15 @@ def cmd_triage(args) -> int:
 def cmd_history(args) -> int:
     conn = _existing_db(args.db)
     try:
-        hist = store_mod.test_history(conn, args.test, limit=args.limit)
+        scope = store_mod.apply_scope(conn, branch=args.branch,
+                                      since_days=args.since_days,
+                                      outage_share=args.outage_share)
+        # under --branch / --since-days the list shows only those runs;
+        # outage runs stay in it, marked, so nothing seems to vanish
+        outage_ids = {o["run_id"] for o in scope["outages"]}
+        hist = store_mod.test_history(
+            conn, args.test, limit=args.limit,
+            scoped=args.branch is not None or args.since_days is not None)
         if not hist:
             print(f"no history for {safe.text(args.test)}")
             return 0
@@ -645,7 +746,7 @@ def cmd_history(args) -> int:
                                  retire_after=args.retire_after,
                                  stable_runs=args.stable_runs,
                                  use_commits=not args.ignore_commits,
-                                 model=args.model)
+                                 model=args.model, scope=scope)
     finally:
         conn.close()
     status = s["status"]
@@ -664,6 +765,9 @@ def cmd_history(args) -> int:
     print(f"\n{safe.text(args.test)}: {status} - {s['passes']} passed, "
           f"{s['failures']} failed over {s['runs']} executed runs "
           f"({s['skips']} skipped{rate}){flags}\n")
+    left_out = _left_out(scope)
+    if left_out:
+        print(f"  {left_out}")
     if s["runs"]:
         print(f"  {s['failures']} failure(s) in {s['runs']} runs: the rate "
               f"is {_rate(s)} (95% interval)")
@@ -695,6 +799,8 @@ def cmd_history(args) -> int:
         line = f"  {safe.text(h['outcome']):7} {safe.text(h['commit'] or '-')}"
         if h.get("env"):
             line += f" [{safe.text(h['env'])}]"
+        if h["run_id"] in outage_ids:
+            line += " [CI outage run, not counted]"
         if h["outcome"] not in ("passed", "skipped") and h.get("message"):
             msg = next((ln.strip() for ln in h["message"][:4096].splitlines()
                         if ln.strip()), "")
@@ -702,6 +808,34 @@ def cmd_history(args) -> int:
                 msg = msg[:77] + "..."
             line += f"  {safe.text(msg)}"
         print(line.rstrip())
+    return 0
+
+
+def cmd_prune(args) -> int:
+    """Delete old runs so the database stops growing. Never touches the
+    quarantine set."""
+    if args.keep_runs is None and args.older_than_days is None:
+        print("error: give --keep-runs N and/or --older-than-days D",
+              file=sys.stderr)
+        return 2
+    if args.keep_runs is not None and args.keep_runs < 1:
+        print("error: --keep-runs must be at least 1", file=sys.stderr)
+        return 2
+    conn = _existing_db(args.db)
+    try:
+        r = store_mod.prune(conn, keep_runs=args.keep_runs,
+                            older_than_days=args.older_than_days,
+                            dry_run=args.dry_run)
+        if args.vacuum and not args.dry_run:
+            conn.execute("VACUUM")
+    finally:
+        conn.close()
+    verb = "would delete" if args.dry_run else "deleted"
+    print(f"{verb} {r['runs']} run(s) and {r['results']} result(s); "
+          f"{r['kept']} run(s) kept")
+    if args.keep_runs is not None and args.keep_runs < 50:
+        print(f"note: {args.keep_runs} is fewer than the 50 runs per test "
+              f"that detection looks at", file=sys.stderr)
     return 0
 
 
@@ -791,6 +925,21 @@ def build_parser() -> argparse.ArgumentParser:
                         help="do not treat a pass and a failure at the same "
                              "commit as proof of flakiness (use it for a DB "
                              "of local runs on an uncommitted worktree)")
+    detect.add_argument("--branch", type=_utf8, default=None, metavar="NAME",
+                        help="only runs recorded with this --branch (runs "
+                             "recorded without one are left out): e.g. what "
+                             "is flaky on main")
+    detect.add_argument("--since-days", type=_age_days, default=None,
+                        metavar="N",
+                        help="only runs recorded in the last N days")
+    detect.add_argument("--outage-share", type=_share,
+                        default=store_mod.OUTAGE_SHARE, metavar="SHARE",
+                        help="a run in which this share or more of at least "
+                             f"{store_mod.OUTAGE_MIN_TESTS} tests failed is "
+                             "a CI outage (database down, runner broken): "
+                             "left out of every verdict, and named in the "
+                             "report. Default "
+                             f"{store_mod.OUTAGE_SHARE}; 0 turns it off")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("record", parents=[common],
@@ -886,6 +1035,21 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--test", required=True, type=_utf8)
     h.add_argument("--limit", type=_int64, default=50)
 
+    pr = sub.add_parser("prune", parents=[common],
+                        help="Delete old runs (the quarantine set stays).")
+    pr.add_argument("--keep-runs", type=_int64, default=None, metavar="N",
+                    help="always keep the newest N runs; without "
+                         "--older-than-days, delete every older one "
+                         "(with it, N defaults to 100)")
+    pr.add_argument("--older-than-days", type=_age_days, default=None,
+                    metavar="D",
+                    help="delete runs recorded more than D days ago "
+                         "(never the newest --keep-runs)")
+    pr.add_argument("--dry-run", action="store_true",
+                    help="say what would be deleted, delete nothing")
+    pr.add_argument("--vacuum", action="store_true",
+                    help="then shrink the file (needs free disk space "
+                         "about the size of the database)")
     e = sub.add_parser("export", parents=[common],
                        help="Write the whole DB (runs, results, quarantine) "
                             "as one JSON file - a CI artifact that "
@@ -941,6 +1105,7 @@ def main(argv=None) -> int:
             "quarantine": cmd_quarantine, "unquarantine": cmd_unquarantine,
             "renew": cmd_renew, "triage": cmd_triage,
             "history": cmd_history, "export": cmd_export,
+            "prune": cmd_prune,
             "import": cmd_import}
     try:
         rc = cmds[args.cmd](args)

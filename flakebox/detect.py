@@ -313,10 +313,15 @@ def bucket_of(s: dict, min_runs: int = 5):
 def summarize(conn, test_id: str, window: int = 50,
               retire_after: int = RETIRE_AFTER,
               stable_runs: int = STABLE_RUNS,
-              use_commits: bool = True, model: str = "stat") -> dict:
+              use_commits: bool = True, model: str = "stat",
+              scope: dict | None = None) -> dict:
     """One test's stats with the same status word `report` would use
-    (`flakebox history`)."""
-    hist = store_mod.test_history(conn, test_id, limit=window)  # newest first
+    (`flakebox history`). `scope` is the dict store.apply_scope() returned
+    (branch / age / outage filter), applied to this call; None keeps
+    every run."""
+    scoped = scope is not None
+    hist = store_mod.test_history(conn, test_id, limit=window,
+                                  scoped=scoped)  # newest first
     s = stats([h["outcome"] for h in hist], stable_runs,
               commits=([(h["commit"], h["env"]) for h in hist]
                        if use_commits else None),
@@ -329,15 +334,20 @@ def summarize(conn, test_id: str, window: int = 50,
     # recent runs to look in, every test would otherwise be "absent"
     s["retired"] = (retire_after > 0 and bool(hist)
                     and test_id not in store_mod.active_test_ids(
-                        conn, retire_after))
+                        conn, retire_after, scoped))
     return s
 
 
 def analyze(conn, min_runs: int = 5, stable_runs: int = STABLE_RUNS,
             window: int = 50, retire_after: int = RETIRE_AFTER,
-            use_commits: bool = True, model: str = "stat") -> dict:
-    """Return {flaky, regressed, broken, stable, retired} ranked lists
-    ranked lists.
+            use_commits: bool = True, model: str = "stat",
+            branch: str | None = None, since_days: float | None = None,
+            outage_share: float = store_mod.OUTAGE_SHARE) -> dict:
+    """Return {flaky, regressed, broken, stable, retired, scope, impact}:
+    ranked lists, the runs left out (`scope`, see store.apply_scope: a
+    `branch`, the last `since_days` days, and CI outages - runs where
+    `outage_share` or more of >= 20 tests failed, which are not evidence
+    about any one test) and what the flaky set cost (`impact`).
 
     Single batched query (the most recent `window` runs per test, via
     ROW_NUMBER over (created_at, id) - see store.NEWEST_FIRST), then the
@@ -355,6 +365,8 @@ def analyze(conn, min_runs: int = 5, stable_runs: int = STABLE_RUNS,
     ignores same-commit evidence (local runs on an uncommitted worktree
     reuse one commit for different code). Proven flakes rank first.
     """
+    scope = store_mod.apply_scope(conn, branch=branch, since_days=since_days,
+                                  outage_share=outage_share)
     cur = conn.cursor()
     cur.execute(
         "SELECT test_id, outcome, run_id, created_at, first_seen,"
@@ -368,6 +380,7 @@ def analyze(conn, min_runs: int = 5, stable_runs: int = STABLE_RUNS,
         "                           ) AS rn,"
         "         MIN(r.rowid) OVER (PARTITION BY r.test_id) AS first_seen"
         "  FROM results r JOIN runs ON r.run_id = runs.id"
+        "       JOIN scoped_runs sr ON sr.id = runs.id"
         ") WHERE rn <= ? ORDER BY test_id, rn",
         (window,))
     # outcomes per test, newest-run first (rn 1..window); the first row of
@@ -391,7 +404,7 @@ def analyze(conn, min_runs: int = 5, stable_runs: int = STABLE_RUNS,
         # a quarantine whose expiry has passed no longer protects the test
         (expired_ids if store_mod.expired({"expires_at": expires})
          else quarantined_ids).add(tid)
-    recent = set(store_mod.recent_run_ids(conn, retire_after))
+    recent = set(store_mod.recent_run_ids(conn, retire_after, scoped=True))
     flaky, regressed, broken, stable, retired = [], [], [], [], []
     last_seen_at: dict[str, int | None] = {}
     for test_id, (outcomes, _first_seen, last_run, last_at, commits,
@@ -437,5 +450,15 @@ def analyze(conn, min_runs: int = 5, stable_runs: int = STABLE_RUNS,
             [s["last_run"] for s in retired]).fetchall())
         for s in retired:
             s["last_commit"] = commits.get(s["last_run"])
+    # what the flaky set cost: builds it turned red, builds it alone did
+    flaky_ids = {s["test_id"] for s in flaky} | quarantined_ids
+    cost = store_mod.impact(conn, window, flaky_ids)
+    for s in flaky:
+        s["red_runs"] = cost["failed_in"].get(s["test_id"], 0)
+        s["red_alone"] = cost["alone"].get(s["test_id"], 0)
+    del cost["failed_in"]
+    cost["alone"] = dict(sorted(cost["alone"].items(),
+                                key=lambda kv: (-kv[1], kv[0]))[:10])
     return {"flaky": flaky, "regressed": regressed, "broken": broken,
-            "stable": stable, "retired": retired}
+            "stable": stable, "retired": retired, "scope": scope,
+            "impact": cost}

@@ -43,6 +43,9 @@ EXPORT_FORMAT = 1
 # is refused: nothing could count it, and it would be printed by `history`.
 OUTCOMES = ("passed", "failed", "error", "skipped", "passed_on_rerun")
 TABLES = ("runs", "results", "quarantine")
+# the longest test id flakebox records (junit.py skips longer ones with a
+# warning; import refuses them): real parametrised ids are a few hundred
+MAX_ID = 4096
 
 
 class NotFlakeboxDB(Exception):
@@ -185,13 +188,16 @@ NEWEST_FIRST = "runs.created_at DESC, runs.id DESC"
 
 
 def test_history(conn: sqlite3.Connection, test_id: str,
-                 limit: int = 50) -> list[dict]:
-    """One test's results, newest run first (see NEWEST_FIRST)."""
+                 limit: int = 50, scoped: bool = False) -> list[dict]:
+    """One test's results, newest run first (see NEWEST_FIRST). `scoped`
+    keeps only the runs apply_scope() left in scope (branch, age, and not
+    a CI outage)."""
     cur = conn.cursor()
+    join = " JOIN scoped_runs sr ON sr.id = runs.id" if scoped else ""
     cur.execute(
         "SELECT r.outcome, r.duration_ms, runs.commit_sha, runs.created_at,"
         " r.message, runs.env, runs.id FROM results r"
-        " JOIN runs ON r.run_id = runs.id"
+        f" JOIN runs ON r.run_id = runs.id{join}"
         f" WHERE r.test_id = ? ORDER BY {NEWEST_FIRST} LIMIT ?",
         (test_id, limit))
     return [{"outcome": o, "duration_ms": d, "commit": c, "at": t,
@@ -199,19 +205,22 @@ def test_history(conn: sqlite3.Connection, test_id: str,
             for o, d, c, t, m, e, rid in cur.fetchall()]
 
 
-def recent_run_ids(conn: sqlite3.Connection, n: int) -> list[int]:
+def recent_run_ids(conn: sqlite3.Connection, n: int,
+                   scoped: bool = False) -> list[int]:
     """Ids of the newest `n` recorded runs (newest first, see
-    NEWEST_FIRST)."""
-    cur = conn.execute(f"SELECT id FROM runs ORDER BY {NEWEST_FIRST} "
-                       f"LIMIT ?", (max(int(n), 0),))
+    NEWEST_FIRST); with `scoped`, of the newest `n` runs in scope."""
+    join = " JOIN scoped_runs sr ON sr.id = runs.id" if scoped else ""
+    cur = conn.execute(f"SELECT runs.id FROM runs{join} "
+                       f"ORDER BY {NEWEST_FIRST} LIMIT ?", (max(int(n), 0),))
     return [row[0] for row in cur.fetchall()]
 
 
-def active_test_ids(conn: sqlite3.Connection, retire_after: int) -> set[str]:
+def active_test_ids(conn: sqlite3.Connection, retire_after: int,
+                    scoped: bool = False) -> set[str]:
     """Tests that appeared in at least one of the newest `retire_after`
     runs. Anything else with history is retired: deleted or renamed, and
     must not be reported as failing forever."""
-    ids = recent_run_ids(conn, retire_after)
+    ids = recent_run_ids(conn, retire_after, scoped)
     if not ids:
         return set()
     marks = ",".join("?" * len(ids))
@@ -285,6 +294,149 @@ def is_quarantined(conn: sqlite3.Connection, test_id: str) -> bool:
                 (test_id,))
     row = cur.fetchone()
     return row is not None and not expired({"expires_at": row[0]})
+
+
+# ---------------------------------------------------------------------------
+# scope: which runs count as evidence
+# ---------------------------------------------------------------------------
+
+# A run in which at least this share of the executed tests failed, out of at
+# least OUTAGE_MIN_TESTS tests, is a CI/infrastructure outage (database down,
+# runner out of disk, bad dependency): not evidence about any single test.
+# Without this a mass failure plus the re-run that went green makes every
+# test of the suite "proven flaky" (same commit, pass and failure).
+OUTAGE_SHARE = 0.5
+OUTAGE_MIN_TESTS = 20
+
+
+def outage_runs(conn: sqlite3.Connection, share: float = OUTAGE_SHARE,
+                min_tests: int = OUTAGE_MIN_TESTS) -> list[dict]:
+    """Runs that look like an outage: [{run_id, commit, failed, executed}],
+    oldest first. `share` <= 0 turns the check off."""
+    if share <= 0:
+        return []
+    cur = conn.execute(
+        "SELECT r.run_id, runs.commit_sha,"
+        "       SUM(CASE WHEN r.outcome IN ('failed','error') THEN 1 ELSE 0 END),"
+        "       SUM(CASE WHEN r.outcome != 'skipped' THEN 1 ELSE 0 END)"
+        " FROM results r JOIN runs ON runs.id = r.run_id"
+        " GROUP BY r.run_id HAVING SUM(CASE WHEN r.outcome != 'skipped'"
+        "                                   THEN 1 ELSE 0 END) >= ?"
+        " ORDER BY r.run_id", (max(int(min_tests), 1),))
+    return [{"run_id": rid, "commit": commit, "failed": failed,
+             "executed": executed}
+            for rid, commit, failed, executed in cur.fetchall()
+            if failed >= share * executed]
+
+
+def apply_scope(conn: sqlite3.Connection, branch: str | None = None,
+                since_days: float | None = None,
+                outage_share: float = OUTAGE_SHARE,
+                outage_min_tests: int = OUTAGE_MIN_TESTS,
+                now: float | None = None) -> dict:
+    """Fill the temp table `scoped_runs` with the ids of the runs that
+    count: recorded on `branch` (when given), within the last `since_days`
+    (when given), and not an outage (see outage_runs()). Returns
+    {runs, in_scope, outages: [...]}. Queries that join `scoped_runs` see
+    only those runs. Nothing is written to the database file."""
+    conn.execute("DROP TABLE IF EXISTS temp.scoped_runs")
+    conn.execute("CREATE TEMP TABLE scoped_runs (id INTEGER PRIMARY KEY)")
+    where, params = [], []
+    if branch is not None:
+        where.append("branch = ?")
+        params.append(branch)
+    if since_days is not None:
+        where.append("created_at >= ?")
+        params.append((time.time() if now is None else now)
+                      - float(since_days) * 86400)
+    conn.execute("INSERT INTO scoped_runs SELECT id FROM runs"
+                 + (" WHERE " + " AND ".join(where) if where else ""),
+                 params)
+    outages = outage_runs(conn, outage_share, outage_min_tests)
+    if outages:
+        ids = [o["run_id"] for o in outages]
+        try:   # one statement however many outages there are
+            conn.execute("DELETE FROM scoped_runs WHERE id IN "
+                         "(SELECT value FROM json_each(?))",
+                         (json.dumps(ids),))
+        except sqlite3.OperationalError:   # SQLite built without JSON1
+            conn.executemany("DELETE FROM scoped_runs WHERE id = ?",
+                             [(i,) for i in ids])
+    n_in = conn.execute("SELECT COUNT(*) FROM scoped_runs").fetchone()[0]
+    return {"runs": run_count(conn), "in_scope": n_in, "outages": outages,
+            "branch": branch, "since_days": since_days}
+
+
+def impact(conn: sqlite3.Connection, window: int, flaky_ids: set) -> dict:
+    """What flaky tests cost, over the newest `window` in-scope runs:
+    {runs, red_runs, red_only_flaky, alone: {test_id: runs in which it was
+    the ONLY failing test}}. A run is red when a test failed or errored in
+    it (a pass on retry ended green); `red_only_flaky` counts red runs in
+    which every failing test is in `flaky_ids`, i.e. the builds that
+    quarantining the flaky set would have turned green."""
+    ids = recent_run_ids(conn, window, scoped=True)
+    out = {"runs": len(ids), "red_runs": 0, "red_only_flaky": 0, "alone": {},
+           "failed_in": {}}
+    if not ids:
+        return out
+    failed: dict[int, set] = {}
+    cur = conn.execute(
+        "SELECT run_id, test_id FROM results WHERE outcome IN "
+        "('failed','error') AND run_id IN (%s)" % ",".join("?" * len(ids)),
+        ids)
+    for rid, tid in cur.fetchall():
+        failed.setdefault(rid, set()).add(tid)
+    for tids in failed.values():
+        out["red_runs"] += 1
+        if tids <= flaky_ids:
+            out["red_only_flaky"] += 1
+        if len(tids) == 1:
+            (t,) = tids
+            out["alone"][t] = out["alone"].get(t, 0) + 1
+        for t in tids:
+            out["failed_in"][t] = out["failed_in"].get(t, 0) + 1
+    return out
+
+
+def prune(conn: sqlite3.Connection, keep_runs: int | None = None,
+          older_than_days: float | None = None, dry_run: bool = False,
+          now: float | None = None) -> dict:
+    """Delete old runs and their results; the quarantine set is never
+    touched. The newest `keep_runs` runs are always kept (100 when only
+    `older_than_days` is given); with `older_than_days` only runs older than
+    that are candidates, otherwise every run beyond the newest `keep_runs`.
+    A run without a timestamp counts as the oldest. Returns {runs, results,
+    kept}; with `dry_run` nothing is deleted."""
+    if keep_runs is None and older_than_days is None:
+        raise ValueError("give keep_runs or older_than_days")
+    floor = 100 if keep_runs is None else int(keep_runs)
+    if floor < 1:
+        raise ValueError("keep_runs must be at least 1")
+    protected = set(recent_run_ids(conn, floor))
+    cutoff = None if older_than_days is None else \
+        (time.time() if now is None else now) - float(older_than_days) * 86400
+    doomed = []
+    for rid, at in conn.execute("SELECT id, created_at FROM runs"):
+        if rid in protected:
+            continue
+        if cutoff is None or at is None or at < cutoff:
+            doomed.append(rid)
+    n_results = 0
+    for i in range(0, len(doomed), 500):
+        chunk = doomed[i:i + 500]
+        marks = ",".join("?" * len(chunk))
+        n_results += conn.execute(
+            f"SELECT COUNT(*) FROM results WHERE run_id IN ({marks})",
+            chunk).fetchone()[0]
+        if not dry_run:
+            conn.execute(f"DELETE FROM results WHERE run_id IN ({marks})",
+                         chunk)
+            conn.execute(f"DELETE FROM runs WHERE id IN ({marks})", chunk)
+    if not dry_run:
+        conn.commit()
+    return {"runs": len(doomed), "results": n_results,
+            "kept": run_count(conn) if not dry_run
+            else run_count(conn) - len(doomed)}
 
 
 # ---------------------------------------------------------------------------
@@ -385,6 +537,10 @@ def validate_export(data) -> dict:
                 raise ValueError(f"export: {where} must be "
                                  f"[test_id, outcome, duration_ms, message]")
             _text(row[0], f"{where}[0] (test_id)", optional=False)
+            if not row[0].strip() or len(row[0]) > MAX_ID:
+                raise ValueError(
+                    f"export: {where}[0] (test_id) is empty or longer "
+                    f"than {MAX_ID} characters")
             _text(row[1], f"{where}[1] (outcome)", optional=False)
             if row[1] not in OUTCOMES:
                 raise ValueError(f"export: {where}[1] (outcome) is not one of "

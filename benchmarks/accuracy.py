@@ -269,6 +269,49 @@ def run_retries(n=2000):
                 pct(red_called_flaky[m], n)} for m in flake_seen}
 
 
+def run_outages(seeds=20, healthy=120, flaky=5, commits=20):
+    """CI outages: a suite of `healthy` always-green tests and `flaky` real
+    flakes (30% per run), every commit run twice (a CI re-run), and three
+    commits whose first run had a service down (90% of the tests failed).
+    Through the database, because the outage check lives in the store.
+    legacy = `outage_share=0`, the rule before round 3."""
+    from flakebox import store
+    out = {}
+    for label, share in (("legacy", 0.0), ("stat", store.OUTAGE_SHARE)):
+        called_healthy = called_flaky = n_healthy = n_flaky = 0
+        for seed in range(seeds):
+            rng = random.Random(SEED + seed)
+            conn = store.connect(":memory:")
+            ids = ([f"ok::t{i}" for i in range(healthy)]
+                   + [f"flake::t{i}" for i in range(flaky)])
+            at = 1_700_000_000
+            for k in range(commits):
+                for attempt in (0, 1):
+                    down = k in (4, 9, 14) and attempt == 0
+                    rows = []
+                    for tid in ids:
+                        bad = (rng.random() < 0.9 if down else
+                               tid.startswith("flake") and rng.random() < 0.3)
+                        rows.append({"test_id": tid, "duration_ms": 1,
+                                     "outcome": "failed" if bad else "passed",
+                                     "message": "service down" if down
+                                     else "boom"})
+                    at += 60
+                    store.record_run(conn, rows, commit_sha=f"c{k}",
+                                     created_at=at)
+            a = detect.analyze(conn, outage_share=share)
+            names = {s["test_id"] for s in a["flaky"]}
+            called_healthy += sum(1 for n in names if n.startswith("ok::"))
+            called_flaky += sum(1 for n in names if n.startswith("flake::"))
+            n_healthy += healthy
+            n_flaky += flaky
+            conn.close()
+        out[label] = {
+            "healthy tests called flaky %": pct(called_healthy, n_healthy),
+            "real flakes still found %": pct(called_flaky, n_flaky)}
+    return out
+
+
 def fmt(v):
     return "never" if v is None else f"{v:g}"
 
@@ -308,6 +351,11 @@ def main(argv=None) -> int:
     print(f"{'metric':44} {'legacy':>8} {'stat':>8}")
     for k in rt["stat"]:
         print(f"{k:44} {rt['legacy'][k]:8.1f} {rt['stat'][k]:8.1f}")
+    ou = run_outages()
+    print("\nCI outages (3 of 20 commits: first run 90% red, re-run green)")
+    print(f"{'metric':44} {'legacy':>8} {'stat':>8}")
+    for k in ou["stat"]:
+        print(f"{k:44} {ou['legacy'][k]:8.1f} {ou['stat'][k]:8.1f}")
     if args.check:
         s = summ["stat"]
         floors = [
@@ -323,6 +371,10 @@ def main(argv=None) -> int:
              "still-flaky tests released <= 20%"),
             (rt["stat"]["retried-green flakes seen in ONE run %"] == 100,
              "retried flakes seen in one run"),
+            (ou["stat"]["healthy tests called flaky %"] == 0,
+             "an outage makes no healthy test flaky"),
+            (ou["stat"]["real flakes still found %"] >= 90,
+             "outages do not hide real flakes"),
         ]
         bad = [name for ok, name in floors if not ok]
         if bad:

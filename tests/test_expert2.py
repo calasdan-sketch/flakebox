@@ -783,6 +783,9 @@ class TestTriage(unittest.TestCase):
 
     def test_a_huge_report_is_fast(self):
         cases = [("a", f"t{i}", "f", "m") for i in range(2000)]
+        # plenty of passing tests: a report where most tests fail is a CI
+        # outage, which triage does not judge (round 3)
+        cases += [("b", f"p{i}", "p", "") for i in range(6000)]
         path = os.path.join(mktemp(), "r.xml")
         with open(path, "wb") as f:
             f.write(self.report(*cases))

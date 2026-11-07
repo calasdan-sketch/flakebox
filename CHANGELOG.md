@@ -4,6 +4,49 @@
 
 Benchmark: `python benchmarks/accuracy.py --check` (see README).
 
+### Round 3 (still 0.6.0)
+
+Fixed
+- **A CI outage made the whole suite "proven flaky".** A run in which half
+  or more of at least 20 tests failed, followed by a green re-run of the
+  same commit, gave every failed test a pass and a failure at one commit.
+  Such runs are now left out of every verdict (`report`, `quarantine`,
+  `unquarantine --all-*`, `history`, `triage`), named in the report, and
+  flagged by `record` on stderr. `--outage-share SHARE` moves the line,
+  `0` restores the old behaviour. Benchmark: healthy tests called flaky
+  after 3 outages 99% -> 0%.
+- `triage` of a report that is itself an outage judges nothing and, with
+  `--exit-code`, exits 1.
+- `triage` called a test that had failed once or twice and never passed
+  "BROKEN, re-running will not help"; it is now "not enough history".
+- A `<testcase>` with no name, or an id over 4096 characters, was recorded
+  (a 5 MB id went into the database and every report). Skipped with a
+  warning (at most three, then a count); `import` refuses them.
+- `report` said "No flaky tests detected" when every run in the database
+  was an outage; it now says no run is in scope.
+- The README quick start named `run1.xml` / `run2.xml` without giving them,
+  showed a table without the 95% interval, and was never run. It now
+  creates the files, and a test executes it and compares the output.
+
+Added
+- `--branch NAME`, `--since-days N` on `report`, `quarantine`, `history`,
+  `triage`, `unquarantine`; `--outage-share` on the same.
+- `report` cost line and JSON `impact` (`runs`, `red_runs`,
+  `red_only_flaky`, `alone`); per flaky test `red_runs`, `red_alone`.
+  JSON `scope` lists the runs left out.
+- `flakebox prune --keep-runs N | --older-than-days D [--dry-run]
+  [--vacuum]`.
+- Benchmark section "CI outages", with two committed floors.
+
+Changed
+- `detect.analyze()` returns two more keys (`scope`, `impact`).
+- `store.test_history(..., scoped=False)`, `store.recent_run_ids(...,
+  scoped=False)` and `store.active_test_ids(..., scoped=False)` take an
+  optional scope flag; defaults unchanged.
+- `triage` of a report where most tests failed (e.g. a report of 2,000
+  failures and nothing else) now prints the outage notice instead of a
+  table.
+
 ### Added
 - `flakebox triage`, `renew`; `quarantine --owner --expires-days
   --auto-release`; `quarantine --format jest|go|maven`; `record --junit`

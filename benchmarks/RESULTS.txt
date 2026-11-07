@@ -25,4 +25,9 @@ metric                                         legacy     stat
 retried-green flakes seen in ONE run %            0.0    100.0
 always-red tests misread as flaky %             100.0      0.0
 
+CI outages (3 of 20 commits: first run 90% red, re-run green)
+metric                                         legacy     stat
+healthy tests called flaky %                     99.0      0.0
+real flakes still found %                        96.0     97.0
+
 all floors met

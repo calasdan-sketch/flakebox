@@ -9,6 +9,7 @@ from xml.parsers import expat
 
 from . import safe
 from .quarantine import REASON as QUARANTINE_REASON
+from .store import MAX_ID
 
 # outcome per testcase
 PASSED, FAILED, ERROR, SKIPPED = "passed", "failed", "error", "skipped"
@@ -133,9 +134,19 @@ def raw_entries(raw: bytes, path: str = "", warn=_warn):
                        for ts in root.iter("testsuite")) \
         or (root.get("name") or "").startswith("pytest")
     results = []
+    skipped_ids = 0
     cases = [root] if root.tag == "testcase" else root.iter("testcase")
     for tc in cases:
         tid = test_id(tc.get("classname", ""), tc.get("name", ""))
+        if not tid.strip() or len(tid) > MAX_ID:
+            # no name: nothing to track it by (a stray <testcase/>); more
+            # than MAX_ID characters: a hostile or broken report
+            skipped_ids += 1
+            if skipped_ids <= 3:
+                warn(f"{path}: skipped a testcase with "
+                     + ("no name" if not tid.strip()
+                        else f"a {len(tid)}-character id (limit {MAX_ID})"))
+            continue
         ms = duration_ms(tc.get("time"), f"{path} testcase {tid}", warn)
         sk = tc.find("skipped")
         if sk is not None:
@@ -158,6 +169,8 @@ def raw_entries(raw: bytes, path: str = "", warn=_warn):
             outcome, message = PASSED, ""
         results.append({"test_id": tid, "outcome": outcome,
                         "duration_ms": ms, "message": message})
+    if skipped_ids > 3:
+        warn(f"{path}: ... and {skipped_ids - 3} more testcases skipped")
     return results, pytest_style
 
 
