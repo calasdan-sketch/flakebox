@@ -178,16 +178,20 @@ page does not describe it, not that it is impossible.
 | Failure grouping | normalized messages | AI clustering by stack trace | AI root-cause categories | — | — | — |
 | Tells a new break from a flake | yes (change point) | "broken" tests defined; onset not described | — | — | — | n/a |
 | Confidence interval on the rate | yes (Wilson) | not mentioned | — | — | — | n/a |
-| Quarantine owner and expiry | yes | not mentioned | tests tagged with code owners; expiry not described | — | TTL expiry | n/a |
+| Quarantine owner and expiry | yes | monitor mutes expire ([detection](https://docs.trunk.io/flaky-tests/detection)); owner not mentioned | owners taken from the CODEOWNERS file your runs report; expiry not described | — | TTL expiry | n/a |
 | PR comment on a failure | text for your own step | yes (comments on flaky failures) | yes | yes | Slack, annotations | no |
 | Ignores whole-run CI outages | yes (share of tests failed) | yes ([Infrastructure Failure Protection](https://docs.trunk.io/flaky-tests/infrastructure-failure-protection)) | — | — | — | n/a |
 | Branch-scoped detection | yes (`--branch`) | yes ([branch scoping](https://docs.trunk.io/flaky-tests/detection)) | — | — | — | n/a |
 | Impact numbers (builds hit) | red runs, red only by flakes | PRs impacted / rescued | — | — | — | n/a |
 | Ticketing, dashboards | no | yes | yes | yes | — | no |
 
-The three new rows were checked against Trunk's pages only (read on the
-day they were added); the Datadog, Buildkite and flakewall pages were not
-re-read for them, so their cells are "—", not "no".
+The three newest rows were checked against Trunk's pages only; the
+Datadog, Buildkite and flakewall pages were not re-read for them, so their
+cells are "—", not "no". The "owner and expiry" row was re-read for Trunk
+(detection page) and Datadog (flaky management page) on 2026-11-08; the
+Trunk Flaky Tests overview and the Buildkite and flakewall pages were not
+re-read in that pass. flakebox does not read a CODEOWNERS file: `--owner`
+is typed by hand.
 
 The hosted tools do much more around the workflow (PR comments, tickets,
 ownership, dashboards); flakebox is for teams that want the detection and
@@ -219,6 +223,11 @@ flakebox record --junit reports/junit.xml --commit="$GITHUB_SHA"
 # what is flaky?
 flakebox report
 flakebox report --format json
+flakebox report --format github    # ::warning / ::error lines: findings show
+                                   # on the GitHub Actions run page
+
+# is the install and the database healthy? (changes nothing; exit 1 if not)
+flakebox doctor
 
 # quarantine the flaky set for pytest:
 flakebox quarantine --format pytest -o .
@@ -524,6 +533,17 @@ rewrites identical files and `git` shows no diff):
   the JUnit report (`flakebox record` maps the plugin's xfail back to a
   failure) and the report can tell you when they have stabilised.
 
+The end-of-run list of quarantined tests is also printed under
+`pytest-xdist` (`-n 2`): the worker processes mark the tests, and the
+process that prints the summary rebuilds the list from the finished
+reports. (Before this version the list was silently empty under xdist.)
+A missing or damaged `flakebox_quarantine.json` stops the run with one
+line ("cannot read the quarantine file ... regenerate it") instead of a
+traceback. **The plugin is a generated file: after upgrading flakebox, run
+`flakebox quarantine --format pytest` again to get these fixes.** The
+xdist part was run with pytest-xdist 3.x and pytest 8.x in a scratch
+environment; other versions were not tried.
+
 ### Export / import
 
 `flakebox export --out FILE` writes the whole DB (runs with results, and
@@ -679,7 +699,14 @@ requires it.
 python3 -m unittest discover -s tests   # no network, stdlib only
 python3 -m pytest -q                    # same suite
 python3 benchmarks/accuracy.py --check  # the accuracy numbers (about 20 s)
+python3 benchmarks/mutants.py           # break the code on purpose; the
+                                        # tests must notice (about 6 min)
 ```
+
+The output formats are pinned by golden files in `tests/golden/`; after an
+intended change, regenerate them with `FLAKEBOX_UPDATE_GOLDEN=1` and read
+the diff. The tests that run real pytest-xdist skip themselves when it is
+not installed.
 
 (The source distribution carries `benchmarks/`, so its own tests pass.)
 
@@ -695,4 +722,4 @@ cp1252 console), and every text file is opened as UTF-8.
 
 ## License
 
-MIT — see `LICENSE`.
+MIT — see `LICENSE`. Copyright (c) 2026 Calas Automations Inc.

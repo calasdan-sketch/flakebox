@@ -48,9 +48,29 @@ import time
 import pytest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-with open(os.path.join(_HERE, "flakebox_quarantine.json"),
-          encoding="utf-8") as _f:
-    _DATA = json.load(_f)
+_JSON = os.path.join(_HERE, "flakebox_quarantine.json")
+
+
+def _load():
+    """The quarantine file, or a one-line pytest usage error. A missing or
+    damaged file stops the run (fail closed): carrying on would quietly
+    run, or quietly skip, the wrong tests."""
+    try:
+        with open(_JSON, encoding="utf-8") as f:
+            data = json.load(f)
+        tests = data["tests"]
+        if not isinstance(tests, list) or not all(
+                isinstance(t, str) for t in tests):
+            raise ValueError('"tests" must be a list of ids')
+        return data
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise pytest.UsageError(
+            "flakebox: cannot read the quarantine file %s (%s: %s). "
+            "Regenerate it with: flakebox quarantine --format pytest"
+            % (_JSON, type(e).__name__, e))
+
+
+_DATA = _load()
 QUARANTINED = _DATA["tests"]
 MODE = _DATA.get("mode", "skip")
 ENTRIES = _DATA.get("entries", {})  # id -> {owner, expires_at, reason}
@@ -165,8 +185,34 @@ def _until(qid):
     return " (" + ", ".join(bits) + ")" if bits else ""
 
 
+def _from_reports(terminalreporter):
+    """Under pytest-xdist the tests are collected in the worker processes,
+    so this process (which prints the summary) marked nothing. Rebuild the
+    same lists from the finished reports: a quarantined test is a skipped
+    or xfailed report carrying our reason; a quarantined id whose expiry
+    passed is any report that matches it."""
+    seen = {nodeid for nodeid, _ in _APPLIED}
+    for reports in terminalreporter.stats.values():
+        for rep in reports:
+            nodeid = getattr(rep, "nodeid", None)
+            if not isinstance(nodeid, str):
+                continue
+            qid = _match(nodeid)
+            if qid is None:
+                continue
+            if _expired(qid):
+                _EXPIRED.add(qid)
+                continue
+            ours = REASON in str(getattr(rep, "longrepr", "")) or \
+                REASON in str(getattr(rep, "wasxfail", ""))
+            if ours and nodeid not in seen:
+                seen.add(nodeid)
+                _APPLIED.append((nodeid, qid))
+
+
 def pytest_terminal_summary(terminalreporter):
     """Quarantine is never silent."""
+    _from_reports(terminalreporter)
     if not (_APPLIED or _EXPIRED):
         return
     out = terminalreporter

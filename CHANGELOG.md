@@ -4,6 +4,51 @@
 
 Benchmark: `python benchmarks/accuracy.py --check` (see README).
 
+### Round 5 (still 0.6.0): the checks earlier rounds had not used
+
+Fixed
+- **The "quarantine is never silent" list was empty under pytest-xdist.**
+  Workers mark the tests; the process that prints the summary marked
+  nothing, so `-n 2` runs skipped quarantined tests with no mention. The
+  list (and the "EXPIRED quarantine" lines) are now rebuilt from the
+  finished reports. Regenerate the plugin (`flakebox quarantine --format
+  pytest`) to get the fix: it is a generated file.
+- A missing or damaged `flakebox_quarantine.json` was a Python traceback
+  from inside pytest (or, with `"tests": [1]`, an `AttributeError`). It is
+  now one `ERROR: flakebox: cannot read the quarantine file ...` line.
+- The Wilson interval of a 0% or 100% failure rate was 1e-16 inside its own
+  edge (`0.9999999999999999`); the edges are exact now.
+- A failure signature cut at 160 characters could end in a space.
+
+Added
+- `flakebox doctor`: version, Python, whether pytest is importable, whether
+  the database exists, is a flakebox database, is writable; how many runs
+  and quarantined tests it holds. Changes nothing; exit 1 if something is
+  wrong; `--format json`.
+- `report --format github`: one `::warning` (flaky) or `::error`
+  (regressed, broken, expired quarantine) line per finding, escaped. Built
+  from GitHub's documented escaping rules; not run on a real runner here.
+- A regressed test now also prints `git bisect start BAD GOOD --`. Refused
+  (no line) for a commit that git would read as an option or that cannot be
+  quoted safely.
+- `flakebox.__author__`; a test pins the author line ("Calas Automations
+  Inc.") in `pyproject.toml`, `LICENSE` and the package.
+- `benchmarks/mutants.py`: 17 deliberate breakages of the code that decides
+  verdicts; the suite must fail for each (17 of 17 after this round; the
+  first run found one gap, now covered).
+- Tests: property tests (Wilson against the score-test definition,
+  change-point symmetry, skipped runs are never evidence, insertion order
+  does not change a report, export then import reproduces it), an upgrade
+  test from a database and an export written by 0.4.5 (the real 0.4.5
+  wheel was also run by hand), and golden files in `tests/golden/` for the
+  markdown, JSON and GitHub reports, history, triage, export, the
+  quarantine JSON and the deselect line.
+
+Changed
+- Competitor table: the "owner and expiry" row re-read on 2026-11-08
+  (Trunk monitor mutes expire; Datadog takes owners from CODEOWNERS).
+- A byte-order mark was removed from the first line of `cli.py`.
+
 ### Round 4 (still 0.6.0): the first hour of someone who installs it
 
 Fixed

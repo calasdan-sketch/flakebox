@@ -1,4 +1,4 @@
-﻿"""Flakebox: self-hosted flaky-test triage for small teams.
+"""Flakebox: self-hosted flaky-test triage for small teams.
 
 Ingests JUnit XML, detects flakiness statistically, quarantines the
 flakes, and tells you when they're stable enough to come back.
@@ -297,7 +297,7 @@ def _date(epoch) -> str:
         return "-"
 
 
-def _regression(s: dict) -> str:
+def _regression(s: dict, cell=safe.md_cell) -> str:
     """` - failing in the last 3 runs after 40 passes; last good commit X,
     first bad Y`: the span a bisect has to search."""
     ch = s.get("change") or {}
@@ -307,16 +307,34 @@ def _regression(s: dict) -> str:
             f"{before} mostly-passing"]
     good, bad = ch.get("last_good_commit"), ch.get("first_bad_commit")
     if good or bad:
-        bits.append(f"last good commit {safe.md_cell(good or '?')}, first "
-                    f"bad {safe.md_cell(bad or '?')}: bisect between them")
-    top = _top_failure(s)
+        bits.append(f"last good commit {cell(good or '?')}, first "
+                    f"bad {cell(bad or '?')}: bisect between them")
+    top = _top_failure(s, cell=cell)
     if top != "-":
         bits.append(top)
     q = " (quarantined: consider releasing it)" if s.get("quarantined") else ""
     return " - " + "; ".join(bits) + q
 
 
-def _top_failure(s: dict, width: int = 60) -> str:
+def _bisect_cmd(s: dict) -> str | None:
+    """`git bisect start BAD GOOD --` for a regressed test, or None when
+    the span is not known or a commit could not be pasted safely. A value
+    that starts with `-` would be read by git as an option, so it is
+    refused; so is anything shell_arg() will not quote."""
+    ch = s.get("change") or {}
+    good, bad = ch.get("last_good_commit"), ch.get("first_bad_commit")
+    if not good or not bad:
+        return None
+    quoted = []
+    for commit in (bad, good):
+        arg = None if commit.startswith("-") else safe.shell_arg(commit)
+        if arg is None or "|" in commit or "`" in commit:
+            return None
+        quoted.append(arg)
+    return "git bisect start " + " ".join(quoted) + " --"
+
+
+def _top_failure(s: dict, width: int = 60, cell=safe.md_cell) -> str:
     modes = s.get("failure_modes") or []
     if not modes:
         return "-"
@@ -326,7 +344,7 @@ def _top_failure(s: dict, width: int = 60) -> str:
     more = f" (+{len(modes) - 1} more)" if len(modes) > 1 else ""
     fam = modes[0].get("family")
     tag = f"[{fam}] " if fam and fam != "unknown" else ""
-    return tag + safe.md_cell(msg) + more
+    return tag + cell(msg) + more
 
 
 def _unquarantine_cmd(test_id: str, fallback: str) -> str:
@@ -360,6 +378,132 @@ def _left_out(scope: dict) -> str:
     return "; ".join(bits)
 
 
+def _gh_data(value) -> str:
+    """Message text for a GitHub Actions workflow command: shown safely,
+    then `%`, CR and LF escaped the way the runner reads them back."""
+    return (safe.text(value).replace("%", "%25").replace("\r", "%0D")
+            .replace("\n", "%0A"))
+
+
+def _gh_prop(value) -> str:
+    return _gh_data(value).replace(":", "%3A").replace(",", "%2C")
+
+
+def github_annotations(a: dict, expired: list) -> list[str]:
+    """One `::warning` / `::error` workflow command per finding, so the
+    findings show on the run page of GitHub Actions. Flaky tests are
+    warnings; regressions, broken tests and expired quarantines are errors.
+    Only data from the report goes in, and every value is escaped."""
+    out = []
+
+    def add(level, title, text):
+        out.append(f"::{level} title={_gh_prop(title)}::{_gh_data(text)}")
+
+    for s in a["flaky"]:
+        proof = "proven" if s["proven"] else "statistical"
+        add("warning", "flaky test",
+            f"{s['test_id']} fails {s['failures']} of {s['runs']} runs "
+            f"({proof}; {_rate(s)}). Top failure: "
+            f"{(s.get('failure_modes') or [{'message': '-'}])[0]['message']}")
+    for s in a["regressed"]:
+        span = _regression(s, cell=safe.text)
+        add("error", "regressed test", f"{s['test_id']}{span}")
+    for s in a["broken"]:
+        add("error", "consistently failing test",
+            f"{s['test_id']} failed {s['failures']} times and never passed")
+    for e in expired:
+        add("error", "quarantine expired",
+            f"{e['test_id']} is running again and can fail the build "
+            f"(expired {_date(e['expires_at'])})")
+    return out
+
+
+def _nearest_folder(path: str) -> str:
+    folder = os.path.dirname(os.path.abspath(path))
+    while folder and not os.path.isdir(folder):
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break
+        folder = parent
+    return folder
+
+
+def doctor_checks(db_path: str) -> list[dict]:
+    """Facts about this install and database, each {name, ok, detail}.
+    Nothing is created, changed or sent anywhere."""
+    import importlib.util
+    import platform
+    checks = []
+
+    def add(name, ok, detail):
+        checks.append({"name": name, "ok": ok, "detail": detail})
+
+    add("flakebox", True, VERSION)
+    add("python", sys.version_info >= (3, 10),
+        f"{platform.python_version()} on {platform.system() or '?'}")
+    try:
+        has_pytest = importlib.util.find_spec("pytest") is not None
+    except (ImportError, ValueError):
+        has_pytest = False
+    add("pytest", True, "found" if has_pytest else
+        "not installed here (only needed to run the quarantine plugin)")
+    if db_path == ":memory:":
+        add("database", True, "in memory")
+        return checks
+    if not os.path.exists(db_path):
+        folder = _nearest_folder(db_path)
+        writable = bool(folder) and os.access(folder, os.W_OK)
+        add("database", True, f"{safe.text(db_path)} does not exist yet "
+            "(flakebox record creates it)")
+        add("database folder", writable, f"{safe.text(folder)} is "
+            + ("writable" if writable else "NOT writable: record will fail"))
+        return checks
+    if os.path.isdir(db_path):
+        add("database", False, f"{safe.text(db_path)} is a folder, not a "
+            "database file (--db wants a file path)")
+        return checks
+    try:
+        store_mod.check_existing(db_path)
+        conn = store_mod.connect_readonly(db_path)
+    except store_mod.NotFlakeboxDB as e:
+        add("database", False, f"{safe.text(db_path)} is not a flakebox "
+            f"database ({safe.text(e)})")
+        return checks
+    except sqlite3.DatabaseError as e:
+        if "older flakebox" in str(e) and os.access(db_path, os.W_OK):
+            # a normal command upgrades it on first use; doctor changes
+            # nothing, so it only says so
+            add("database", True, f"{safe.text(db_path)} was written by an "
+                "older flakebox; it is upgraded in place the first time a "
+                "command opens it (copy it first if you want a backup)")
+            return checks
+        add("database", False, f"{safe.text(db_path)} cannot be read "
+            f"read-only: {safe.text(e)}")
+        return checks
+    try:
+        runs = store_mod.run_count(conn)
+        quarantined = len(store_mod.quarantined(conn))
+    finally:
+        conn.close()
+    add("database", True, f"{safe.text(db_path)}: {runs} run(s), "
+        f"{quarantined} quarantined test(s)")
+    writable = os.access(db_path, os.W_OK)
+    add("database writable", writable, "yes" if writable else
+        "no: report/history/export/triage work, record/quarantine will not")
+    return checks
+
+
+def cmd_doctor(args) -> int:
+    checks = doctor_checks(args.db or default_db())
+    if args.format == "json":
+        print(json.dumps(checks, indent=2))
+    else:
+        for c in checks:
+            print(f"{'ok  ' if c['ok'] else 'FAIL'} {c['name']}: "
+                  f"{c['detail']}")
+    return 0 if all(c["ok"] for c in checks) else 1
+
+
 def cmd_report(args) -> int:
     conn = _existing_db(args.db, readonly=True)
     try:
@@ -374,6 +518,10 @@ def cmd_report(args) -> int:
         conn.close()
     if args.format == "json":
         print(json.dumps(a, indent=2))
+        return 0
+    if args.format == "github":
+        for line in github_annotations(a, a["quarantine_expired"]):
+            print(line)
         return 0
     print(f"\n# Flakebox report ({safe.text(args.db or default_db())})\n")
     if not n_runs:
@@ -424,6 +572,9 @@ def cmd_report(args) -> int:
               "not a flake: fix it, don't quarantine)")
         for s in a["regressed"]:
             print(f"- {safe.md_code(s['test_id'])}{_regression(s)}")
+            bisect = _bisect_cmd(s)
+            if bisect:
+                print(f"  run: {safe.md_code(bisect)}")
         print()
     if a["broken"]:
         print("## Consistently failing (broken, not flaky - fix, don't quarantine)")
@@ -973,8 +1124,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     rp = sub.add_parser("report", parents=[common, detect],
                         help="Flaky / broken / stable / retired tables.")
-    rp.add_argument("--format", choices=["markdown", "json"],
-                    default="markdown")
+    rp.add_argument("--format", choices=["markdown", "json", "github"],
+                    default="markdown",
+                    help="github prints ::warning / ::error lines that "
+                         "GitHub Actions shows on the run page")
+
+    dr = sub.add_parser("doctor", parents=[common],
+                        help="Check the install and the database (changes "
+                             "nothing). Exit 1 if something is wrong.")
+    dr.add_argument("--format", choices=["text", "json"], default="text")
 
     q = sub.add_parser("quarantine", parents=[common, detect],
                        help="Quarantine the flaky set.")
@@ -1107,6 +1265,7 @@ def main(argv=None) -> int:
     cmds = {"record": cmd_record, "report": cmd_report,
             "quarantine": cmd_quarantine, "unquarantine": cmd_unquarantine,
             "renew": cmd_renew, "triage": cmd_triage,
+            "doctor": cmd_doctor,
             "history": cmd_history, "export": cmd_export,
             "prune": cmd_prune,
             "import": cmd_import}

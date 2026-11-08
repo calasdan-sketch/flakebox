@@ -1,0 +1,8 @@
+{
+  "tests": [
+    "tests.a.TestA::test_evil|`\u001b[2J\u202e",
+    "tests.a.TestA::test_scatter"
+  ],
+  "mode": "skip",
+  "count": 2
+}

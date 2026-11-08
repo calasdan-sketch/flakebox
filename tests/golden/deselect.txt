@@ -1,0 +1,1 @@
+--deselect 'tests/a.py::TestA::test_evil|`[2J‮' --deselect tests/a.py::TestA::test_scatter

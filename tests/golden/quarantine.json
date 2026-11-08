@@ -1,0 +1,21 @@
+{
+  "quarantined": [
+    "tests.a.TestA::test_evil|`\u001b[2J\u202e",
+    "tests.a.TestA::test_scatter"
+  ],
+  "new": [
+    "tests.a.TestA::test_scatter",
+    "tests.a.TestA::test_evil|`\u001b[2J\u202e"
+  ],
+  "expired": [],
+  "entries": {
+    "tests.a.TestA::test_evil|`\u001b[2J\u202e": {
+      "owner": null,
+      "expires_at": null
+    },
+    "tests.a.TestA::test_scatter": {
+      "owner": null,
+      "expires_at": null
+    }
+  }
+}

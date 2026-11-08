@@ -120,7 +120,8 @@ def failure_signature(message) -> str:
     sig = _HEX.sub("N", sig)
     sig = _NUMBER.sub(_fold_number, sig)
     sig = _SPACE.sub(" ", sig).strip()
-    return sig[:160] if sig else "(no message)"
+    sig = sig[:160].rstrip()   # the cut can leave a trailing space
+    return sig if sig else "(no message)"
 
 
 def _example(message) -> str:

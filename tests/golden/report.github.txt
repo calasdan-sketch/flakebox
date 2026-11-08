@@ -1,0 +1,4 @@
+::warning title=flaky test::tests.a.TestA::test_scatter fails 8 of 30 runs (statistical; 27%25 (14-44%25)). Top failure: timeout after Ns
+::warning title=flaky test::tests.a.TestA::test_evil|`\x1b[2J\u202e fails 6 of 30 runs (statistical; 20%25 (10-37%25)). Top failure: ::error::pwned %250A
+::error title=regressed test::tests.a.TestA::test_step - failing in the last 8 run(s) after 22 mostly-passing; last good commit c21, first bad c22: bisect between them; AssertionError: assert 500 == 200
+::error title=consistently failing test::tests.a.TestA::test_dead failed 30 times and never passed

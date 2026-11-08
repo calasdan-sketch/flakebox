@@ -1,4 +1,4 @@
-﻿"""Windows reports a reader that has gone away as OSError(EINVAL) out of the
+"""Windows reports a reader that has gone away as OSError(EINVAL) out of the
 flush -- not as BrokenPipeError -- and fails a second time at interpreter
 exit (status 120) unless fd 1 was pointed at the null device first. These
 tests reproduce that on any OS. The real-pipe subprocess tests elsewhere in

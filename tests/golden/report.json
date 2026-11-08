@@ -1,0 +1,155 @@
+{
+  "flaky": [
+    {
+      "runs": 30,
+      "recorded": 30,
+      "passes": 22,
+      "failures": 8,
+      "skips": 0,
+      "flake_rate": 0.26666666666666666,
+      "pass_streak": 1,
+      "stable_needed": 10,
+      "rate_low": 0.14182663247581012,
+      "rate_high": 0.4444796184128676,
+      "status": "flaky",
+      "change": null,
+      "same_run_flips": 0,
+      "same_commit_flips": 0,
+      "proven": false,
+      "failure_modes": [
+        {
+          "message": "timeout after Ns",
+          "count": 8,
+          "example": "timeout after 58.28s",
+          "family": "timing"
+        }
+      ],
+      "test_id": "tests.a.TestA::test_scatter",
+      "quarantined": false,
+      "quarantine_expired": false,
+      "retired": false,
+      "red_runs": 8,
+      "red_alone": 0
+    },
+    {
+      "runs": 30,
+      "recorded": 30,
+      "passes": 24,
+      "failures": 6,
+      "skips": 0,
+      "flake_rate": 0.2,
+      "pass_streak": 4,
+      "stable_needed": 12,
+      "rate_low": 0.09505107121882947,
+      "rate_high": 0.3730569656380418,
+      "status": "flaky",
+      "change": null,
+      "same_run_flips": 0,
+      "same_commit_flips": 0,
+      "proven": false,
+      "failure_modes": [
+        {
+          "message": "::error::pwned %0A",
+          "count": 6,
+          "example": "::error::pwned %0A",
+          "family": "unknown"
+        }
+      ],
+      "test_id": "tests.a.TestA::test_evil|`\u001b[2J\u202e",
+      "quarantined": false,
+      "quarantine_expired": false,
+      "retired": false,
+      "red_runs": 6,
+      "red_alone": 0
+    }
+  ],
+  "regressed": [
+    {
+      "runs": 30,
+      "recorded": 30,
+      "passes": 22,
+      "failures": 8,
+      "skips": 0,
+      "flake_rate": 0.26666666666666666,
+      "pass_streak": 0,
+      "stable_needed": 10,
+      "rate_low": 0.14182663247581012,
+      "rate_high": 0.4444796184128676,
+      "status": "regressed",
+      "change": {
+        "kind": "regression",
+        "before": 0.0,
+        "after": 1.0,
+        "lr": 34.79491028508605,
+        "runs_before": 22,
+        "runs_since": 8,
+        "first_bad_commit": "c22",
+        "last_good_commit": "c21"
+      },
+      "same_run_flips": 0,
+      "same_commit_flips": 0,
+      "proven": false,
+      "failure_modes": [
+        {
+          "message": "AssertionError: assert 500 == 200",
+          "count": 8,
+          "example": "AssertionError: assert 500 == 200",
+          "family": "unknown"
+        }
+      ],
+      "test_id": "tests.a.TestA::test_step",
+      "quarantined": false,
+      "quarantine_expired": false,
+      "retired": false
+    }
+  ],
+  "broken": [
+    {
+      "runs": 30,
+      "recorded": 30,
+      "passes": 0,
+      "failures": 30,
+      "skips": 0,
+      "flake_rate": 1.0,
+      "pass_streak": 0,
+      "stable_needed": 10,
+      "rate_low": 0.886486605238548,
+      "rate_high": 1.0,
+      "status": "failing",
+      "change": null,
+      "same_run_flips": 0,
+      "same_commit_flips": 0,
+      "proven": false,
+      "failure_modes": [
+        {
+          "message": "ImportError: no module named x",
+          "count": 30,
+          "example": "ImportError: no module named x",
+          "family": "unknown"
+        }
+      ],
+      "test_id": "tests.a.TestA::test_dead",
+      "quarantined": false,
+      "quarantine_expired": false,
+      "retired": false
+    }
+  ],
+  "stable": [],
+  "retired": [],
+  "scope": {
+    "runs": 30,
+    "in_scope": 30,
+    "outages": [],
+    "branch": null,
+    "since_days": null
+  },
+  "impact": {
+    "runs": 30,
+    "red_runs": 30,
+    "red_only_flaky": 0,
+    "alone": {
+      "tests.a.TestA::test_dead": 13
+    }
+  },
+  "quarantine_expired": []
+}

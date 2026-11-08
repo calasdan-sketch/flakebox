@@ -10,6 +10,12 @@ tests than 0.4.5 did.
 
 ## Before you publish
 
+0. Open https://github.com/calasdan-sketch/flakebox in a private browser
+   window. If it says "404", the repository is private: then the links in
+   `pyproject.toml` (the three `[project.urls]` lines) and the
+   `pip install git+https://...` lines in `README.md` do not work for
+   strangers. Remove them before publishing (or make the repository
+   public). Nobody could check this from the build machine.
 1. On GitHub, merge the `expert-2` branch into `main` and wait for the
    `ci` workflow. It runs on Windows and macOS for the first time; if
    anything is red there, do not publish.
@@ -18,7 +24,8 @@ tests than 0.4.5 did.
 3. In `README.md`, remove the "Which version do you get?" note at the top of
    the quick start and the "once 0.6.0 is on PyPI" lines in "Install", and
    delete the `git+https` install line.
-4. Run the tests one last time: `python -m pytest -q`.
+4. Run the tests one last time: `python -m pytest -q` (about 2 minutes).
+   The author line must read "Calas Automations Inc." (a test checks it).
 
 ## Build and check (nothing is uploaded)
 
@@ -42,6 +49,11 @@ A version number can never be reused on PyPI, so be sure of step 1-4 first.
 Then tag: `git tag v0.6.0` and `git push origin v0.6.0`.
 
 ## After
+
+Tell anyone who already uses the generated pytest plugin to regenerate it
+(`flakebox quarantine --format pytest`): the plugin is a copy of a file, so
+the quarantine fixes in 0.6.0 only arrive when it is regenerated.
+
 
 Run `pip install --upgrade flakebox` in a clean environment and the
 README quick start once.

@@ -38,7 +38,15 @@ def wilson(failures: int, n: int, z: float = Z95) -> tuple[float, float]:
     denom = 1 + z2 / n
     centre = (p + z2 / (2 * n)) / denom
     half = z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / denom
-    return max(0.0, centre - half), min(1.0, centre + half)
+    low, high = max(0.0, centre - half), min(1.0, centre + half)
+    # at the edges the exact answer is 0 / 1; floating point lands a hair
+    # inside (0.9999999999999999), so a failure rate of exactly 100% would
+    # sit outside its own interval
+    if failures <= 0:
+        low = 0.0
+    if failures >= n:
+        high = 1.0
+    return low, high
 
 
 def _ll(k: int, n: int) -> float:
