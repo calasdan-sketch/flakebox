@@ -187,21 +187,22 @@ the same way matches: record and test from the same rootdir. Parametrised
 ids are matched whole: quarantining `test_version[1.5]` skips exactly that
 case, never `test_unrelated[0.5]` or `test_version[2.0]`.
 
-Example report:
+Example report (all four sections shown; each appears only when it has entries):
 
 ```
-## Flaky (pass AND fail — quarantine candidates)
-| test | flake rate | fails/passes | runs |
-|---|---|---|---|
-| `tests.test_a.TestA::test_flaky` | 50% | 3/3 | 6 |
+## Flaky (pass AND fail - quarantine candidates)
+| test | flake rate | 95% range | fails/passes | runs | evidence |
+|---|---|---|---|---|---|
+| `tests.test_a.TestA::test_flaky` | 50% | 19%-81% | 3/3 | 6 | likely (5 flips) |
 
-## Consistently failing (broken, not flaky — fix, don't quarantine)
+## Consistently failing (broken, not flaky - fix, don't quarantine)
 - `tests.test_b::test_broken` (6 failures, 0 passes)
 
-## Stable — ready to un-quarantine
+## Stable - ready to un-quarantine
 - `tests.test_c::test_old_flake` (12 consecutive passes)
+  run: flakebox unquarantine --test "tests.test_c::test_old_flake"
 
-## Retired (absent from the last 3 runs — deleted or renamed, not counted)
+## Retired (absent from the last 3 runs - deleted or renamed, not counted)
 - `tests.test_d::test_removed` (was failing; last seen run 41, commit 9f3c2a1)
 ```
 
