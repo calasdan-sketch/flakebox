@@ -4,10 +4,10 @@
 **Self-hosted flaky-test triage for small teams: record JUnit XML after each CI run, see which tests are flaky, quarantine them, and get told when they are stable again.**
 
 ```bash
-pip install git+https://github.com/calasdan-sketch/flakebox && flakebox record --junit reports/junit.xml --commit="$GITHUB_SHA"
+pip install flakebox && flakebox record --junit reports/junit.xml --commit="$GITHUB_SHA"
 ```
 
-Needs Python 3.10 or newer, nothing else (standard library only; SQLite history in `~/.flakebox/history.db`). Run `flakebox report` once you have a handful of runs. flakebox is not on PyPI yet, so install from GitHub.
+Needs Python 3.10 or newer, nothing else (standard library only; SQLite history in `~/.flakebox/history.db`). Run `flakebox report` once you have a handful of runs. Install from PyPI (`pip install flakebox`); to run the latest unreleased code, use `pip install git+https://github.com/calasdan-sketch/flakebox`.
 
 A real run: six CI runs recorded with `flakebox record` (hand-made JUnit files, one flaky test, one broken test), then `flakebox report`. The report ends with a one-line verdict (`--format json` has none, so it stays machine-readable):
 
@@ -52,6 +52,8 @@ Flaky tests eat 10-25% of CI compute and erode trust in every red build. Trunk a
 Zero dependencies: Python 3.10+ stdlib only.
 
 ```bash
+pip install flakebox
+# or, for the latest unreleased code:
 pip install git+https://github.com/calasdan-sketch/flakebox
 flakebox --version
 ```

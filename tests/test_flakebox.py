@@ -612,7 +612,9 @@ class TestActionShellInjection(unittest.TestCase):
 
     def test_variable_scanner(self):
         names = {"A", "B"}
-        bad = lambda script: unquoted_variable_uses(script, names)
+        def bad(script):
+            return unquoted_variable_uses(script, names)
+
         self.assertEqual(bad('echo "$A" "${B}" "x $A y"'), [])
         self.assertEqual(bad('mkdir -p -- "$(dirname -- "$A")"'), [])
         self.assertEqual(bad("echo $A"), ["A"])
@@ -1181,7 +1183,9 @@ class TestPortability(unittest.TestCase):
         self.assertTrue(cli_mod.default_db().startswith(_fake_home))
         # argparse wraps long default paths across lines (it did on
         # Windows, where temp paths are long): compare without whitespace.
-        squash = lambda s: re.sub(r"\s+", "", s)
+        def squash(s):
+            return re.sub(r"\s+", "", s)
+
         self.assertIn(squash(cli_mod.default_db()),
                       squash(cli_mod.build_parser().format_help()))
 

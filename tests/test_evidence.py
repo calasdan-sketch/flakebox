@@ -63,7 +63,10 @@ class TestWilson(unittest.TestCase):
         self.assertLess(lo, 1.0)
 
     def test_more_runs_narrow_the_range(self):
-        w = lambda n: (lambda r: r[1] - r[0])(detect_mod.wilson(n // 5, n))
+        def w(n):
+            r = detect_mod.wilson(n // 5, n)
+            return r[1] - r[0]
+
         self.assertGreater(w(10), w(100))
         self.assertGreater(w(100), w(1000))
 
