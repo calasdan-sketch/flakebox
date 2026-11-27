@@ -3167,7 +3167,10 @@ class TestPrintedPytestCommand(unittest.TestCase):
             proc = run_pytest_argv(tmp, argv + ["-p", "flakebox_quarantine"])
             self.assertNotEqual(proc.returncode, 0, argv)
             self.assertIn("flakebox_quarantine", proc.stdout + proc.stderr)
-            self.assertIn("ImportError", proc.stdout + proc.stderr)
+            out = proc.stdout + proc.stderr
+            # pytest 9 words this "Error importing plugin ..."
+            self.assertTrue(
+                "ImportError" in out or "Error importing plugin" in out, out)
 
     def test_no_documentation_shows_the_bare_command(self):
         bare = re.compile(r"(?<!-m )pytest -p flakebox_quarantine")

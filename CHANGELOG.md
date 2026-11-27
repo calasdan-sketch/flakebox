@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (unreleased, branch improve/2026-11)
+## 0.5.0 - 2026-11-27
 
 Added (all additive; defaults reproduce 0.4.x verdicts):
 
@@ -24,3 +24,5 @@ Changed:
   Scripts should read `report --format json` (fields only added).
 
 No schema or export-format change; no migration needed.
+
+Also: the test suite now passes on pytest 9 (one test expected the older import-error wording).
