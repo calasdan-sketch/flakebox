@@ -6,6 +6,7 @@ name = "flakebox"
 version = "0.5.0"
 description = "Self-hosted flaky-test triage for small teams."
 readme = "README.md"
+authors = [{ name = "Calas Automations Inc." }]
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
