@@ -28,7 +28,7 @@ from . import junit as junit_mod
 from . import quarantine as quar_mod
 from . import store as store_mod
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 
 
 def default_db() -> str:
@@ -55,6 +55,10 @@ def _harden_streams() -> None:
 
 
 def _db(path: str | None):
+    if path and path != ":memory:":
+        folder = os.path.dirname(os.path.abspath(path))
+        if not os.path.isdir(folder):  # a typo must not create folders elsewhere
+            raise sqlite3.OperationalError(f"folder {folder} does not exist")
     return store_mod.connect(path or default_db())
 
 

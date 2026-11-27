@@ -95,7 +95,9 @@ flakebox import flakebox-export.json           # merges; re-import adds nothing
 subcommand: `flakebox --db ci.db report` and `flakebox report --db ci.db`
 are the same command. Default `~/.flakebox/history.db`
 (`%USERPROFILE%\.flakebox\history.db` on Windows). A `--db` that is not a
-SQLite database is a clean `error: cannot use database ...`, exit 2.
+SQLite database, or one in a folder that does not exist, is a clean
+`error: cannot use database ...`, exit 2 (flakebox creates only its default
+`~/.flakebox` folder, never one you typed).
 So are the other arguments flakebox cannot use: each ends in an `error:`
 line and exit 2, never a traceback. That covers an `-o` that is a file or
 cannot be created, an integer option that reaches the database

@@ -4163,3 +4163,31 @@ class VerdictLine(unittest.TestCase):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 main(["--db", db, "report", "--format", "json"])
             self.assertNotIn("verdict:", out.getvalue())
+
+
+class TestDbParentMustExist(unittest.TestCase):
+    """--db in a folder that does not exist is a clean exit 2 and creates
+    nothing (a typo must not make directories elsewhere on the disk). The
+    default ~/.flakebox folder is still created on first use."""
+
+    def test_missing_parent_folder_is_refused_and_not_created(self):
+        tmp = mktemp()
+        db = os.path.join(tmp, "no", "such", "dir", "x.db")
+        for argv in (["--db", db, "report"], ["report", "--db", db]):
+            code, out, err = run_cli(*argv)
+            self.assertEqual(code, 2, argv)
+            self.assertIn("cannot use database", err)
+            self.assertIn("does not exist", err)
+        self.assertFalse(os.path.exists(os.path.join(tmp, "no")))
+
+    def test_existing_folder_and_memory_still_work(self):
+        tmp = mktemp()
+        code, _, _ = run_cli("--db", os.path.join(tmp, "ok.db"), "report")
+        self.assertEqual(code, 0)
+
+    def test_default_folder_is_created_on_first_use(self):
+        home = mktemp()
+        with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
+            code, _, _ = run_cli("report")
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.isfile(os.path.join(home, ".flakebox", "history.db")))

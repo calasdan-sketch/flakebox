@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 - 2026-11-27
+
+- `--db` pointing into a folder that does not exist is now a clean `error: cannot use database ...: folder ... does not exist` (exit 2) and creates nothing. Before, it silently created the whole folder chain, so a typo such as `/nonexistent/dir/x.db` made directories elsewhere on the disk. The default `~/.flakebox/` folder is still created on first use.
+- Lint config added (`[tool.ruff]`).
+
 ## 0.5.0 - 2026-11-27
 
 Added (all additive; defaults reproduce 0.4.x verdicts):
