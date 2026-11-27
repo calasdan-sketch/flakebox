@@ -1,15 +1,55 @@
-# Flakebox (`flakebox`)
+<!-- Image URLs are absolute on purpose: GitHub resolves relative paths, PyPI does not. -->
+![Flakebox: Self-hosted flaky-test triage.](https://raw.githubusercontent.com/calasdan-sketch/flakebox/main/docs/brand/flakebox-banner.png)
 
-Self-hosted flaky-test triage for small teams. Flaky tests eat 10–25% of
-CI compute and erode trust in every red build. Trunk and Datadog will sell
-you the fix per-seat; flakebox is the free, self-hosted alternative:
-ingest JUnit XML, detect flakiness statistically, quarantine the flakes,
-and get told when they're stable enough to come back. SQLite, stdlib-only,
-no SaaS.
+**Self-hosted flaky-test triage for small teams: record JUnit XML after each CI run, see which tests are flaky, quarantine them, and get told when they are stable again.**
+
+```bash
+pip install git+https://github.com/calasdan-sketch/flakebox && flakebox record --junit reports/junit.xml --commit="$GITHUB_SHA"
+```
+
+Needs Python 3.10 or newer, nothing else (standard library only; SQLite history in `~/.flakebox/history.db`). Run `flakebox report` once you have a handful of runs. flakebox is not on PyPI yet, so install from GitHub.
+
+A real run: six CI runs recorded with `flakebox record` (hand-made JUnit files, one flaky test, one broken test), then `flakebox report`. The report ends with a one-line verdict (`--format json` has none, so it stays machine-readable):
+
+```
+$ flakebox --db demo.db report
+# Flakebox report (demo.db)
+
+## Flaky (pass AND fail - quarantine candidates)
+| test | flake rate | 95% range | fails/passes | runs | evidence |
+|---|---|---|---|---|---|
+| `tests.test_a.TestA::test_flaky` | 50% | 19%-81% | 3/3 | 6 | likely (5 flips) |
+
+## Consistently failing (broken, not flaky - fix, don't quarantine)
+- `tests.test_b::test_broken` (6 failures, 0 passes)
+
+verdict: needs attention - flaky tests found; quarantine them: flakebox quarantine --format pytest -o .
+```
+
+*Pasted from a real run in a temporary folder; the six `record` lines (`recorded run N: ...`) are left out.*
+
+- **Statistical, explainable detection.** Flaky means both passes and failures across enough executed runs, with a 95% range and an evidence level (`confirmed`, `likely`, `weak`). No ML.
+- **Quarantine that can recover.** Generate a pytest plugin that skips (or xfails) the flaky set, and the report tells you when a test has been stable long enough to release.
+- **Fits CI.** A GitHub Action (`action.yml`) restores the history, records the report and writes the job summary; export and import carry history between machines.
+
+[![CI](https://github.com/calasdan-sketch/flakebox/actions/workflows/ci.yml/badge.svg)](https://github.com/calasdan-sketch/flakebox/actions/workflows/ci.yml)
+![License](https://img.shields.io/badge/license-MIT-blue)
+![Python](https://img.shields.io/badge/python-%3E%3D3.10-blue)
+
+## Limits up front
+
+- "Same commit" cannot tell a flake from an environment difference: a test that fails on only one leg of a matrix reads as `confirmed`. Give each leg its own `db-key`.
+- `--format deselect` is a best-effort guess at pytest node ids; the generated plugin (`--format pytest`) is the reliable path. The PowerShell form is untested.
+- Recency is wall-clock time of recording; machines with disagreeing clocks order merged runs by those clocks.
+- Any DOCTYPE in a JUnit report is refused. The Action's cache steps use the `v4` tag, not a commit SHA.
+
+Full list: [Limitations](#limitations). 
+
+Flaky tests eat 10-25% of CI compute and erode trust in every red build. Trunk and Datadog sell the fix per seat; flakebox is the free, self-hosted alternative: SQLite, stdlib-only, no SaaS.
 
 ## Install
 
-Zero dependencies — Python 3.10+ stdlib only.
+Zero dependencies: Python 3.10+ stdlib only.
 
 ```bash
 pip install git+https://github.com/calasdan-sketch/flakebox

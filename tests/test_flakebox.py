@@ -4124,3 +4124,38 @@ class TestDeselectLineEnding(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VerdictLine(unittest.TestCase):
+    def test_report_ends_with_a_verdict_and_next_command(self):
+        import contextlib
+        import io
+        import os
+        import tempfile
+
+        from flakebox.cli import main
+
+        def junit(state):
+            return ('<testsuite name="t" tests="1"><testcase classname="m" '
+                    f'name="test_x">{state}</testcase></testsuite>')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "v.db")
+            fail = '<failure message="x"/>'
+            for i, state in enumerate(["", fail, "", fail, "", fail], 1):
+                p = os.path.join(tmp, f"r{i}.xml")
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write(junit(state))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    main(["--db", db, "record", "--junit", p, "--commit", f"c{i}"])
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                main(["--db", db, "report"])
+            last = out.getvalue().strip().splitlines()[-1]
+            self.assertTrue(last.startswith("verdict: needs attention"))
+            self.assertIn("flakebox quarantine --format pytest -o .", last)
+            self.assertEqual(err.getvalue(), "")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                main(["--db", db, "report", "--format", "json"])
+            self.assertNotIn("verdict:", out.getvalue())

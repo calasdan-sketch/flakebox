@@ -219,6 +219,13 @@ def cmd_report(args) -> int:
             print(f"- `{s['test_id']}` (was {s['status']}; last seen run "
                   f"{s['last_run']}, commit {s.get('last_commit') or '-'}){q}")
         print()
+    # One closing line; `--format json` never gets it, so it stays
+    # machine-readable.
+    if a["flaky"] and not all(f["quarantined"] for f in a["flaky"]):
+        print("verdict: needs attention - flaky tests found; quarantine them: "
+              "flakebox quarantine --format pytest -o .")
+    else:
+        print("verdict: ok - no unquarantined flaky tests.")
     return 0
 
 

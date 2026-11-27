@@ -4,18 +4,31 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "flakebox"
 version = "0.5.0"
-description = "Self-hosted flaky-test triage for small teams."
+description = "Self-hosted flaky-test triage: ingest JUnit XML, detect flaky tests statistically, quarantine them. SQLite, standard library only."
+keywords = ["flaky-tests", "ci", "junit", "pytest", "quarantine", "testing"]
 readme = "README.md"
-authors = [{ name = "Calas Automations Inc." }]
+authors = [{ name = "Calas Automations Inc.", email = "calasdan-sketch@users.noreply.github.com" }]
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
     "Environment :: Console",
     "Topic :: Software Development :: Testing",
 ]
+[project.urls]
+Homepage = "https://github.com/calasdan-sketch/flakebox"
+Repository = "https://github.com/calasdan-sketch/flakebox"
+Issues = "https://github.com/calasdan-sketch/flakebox/issues"
+Changelog = "https://github.com/calasdan-sketch/flakebox/blob/main/CHANGELOG.md"
+
 [project.scripts]
 flakebox = "flakebox.cli:main"
 [tool.setuptools]
