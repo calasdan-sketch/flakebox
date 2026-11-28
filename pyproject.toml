@@ -7,7 +7,7 @@ version = "0.5.1"
 description = "Self-hosted flaky-test triage: ingest JUnit XML, detect flaky tests statistically, quarantine them. SQLite, standard library only."
 keywords = ["flaky-tests", "ci", "junit", "pytest", "quarantine", "testing"]
 readme = "README.md"
-authors = [{ name = "Calas Automations Inc.", email = "calasdan-sketch@users.noreply.github.com" }]
+authors = [{ name = "Calas Automations Inc.", email = "office@calasautomations.com" }]
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
