@@ -668,7 +668,8 @@ class TestActionShellInjection(unittest.TestCase):
             summary = os.path.join(work, "summary.md")
             output = os.path.join(work, "output.txt")
             context = {e: value for e in (
-                "inputs.junit", "inputs.min-runs", "inputs.quarantine-output",
+                "inputs.junit", "inputs.min-runs", "inputs.min-evidence",
+                "inputs.quarantine-output",
                 "inputs.export-output", "github.sha", "github.ref_name",
                 "github.action_path", "steps.report.outputs.new_flaky")}
             for step in self.run_steps():
@@ -699,11 +700,12 @@ class TestActionShellInjection(unittest.TestCase):
                 ["pip", "install", value],
                 ["python3", "-m", "flakebox", "record", f"--junit={value}",
                  f"--commit={value}", f"--branch={value}"],
-                ["python3", "-m", "flakebox", "report", f"--min-runs={value}"],
+                ["python3", "-m", "flakebox", "report", f"--min-runs={value}",
+                 f"--min-evidence={value}"],
                 ["python3", "-m", "flakebox", "report", "--format", "json",
-                 f"--min-runs={value}"],
+                 f"--min-runs={value}", f"--min-evidence={value}"],
                 ["python3", "-m", "flakebox", "quarantine", "--format", "json",
-                 f"--min-runs={value}"],
+                 f"--min-runs={value}", f"--min-evidence={value}"],
                 ["python3", "-m", "flakebox", "export", f"--out={value}"]],
                 f"for {value!r}")
             with open(output, encoding="utf-8") as f:
