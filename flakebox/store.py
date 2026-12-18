@@ -361,4 +361,29 @@ def import_file(conn: sqlite3.Connection, path: str) -> dict:
             data = json.load(f)
         except RecursionError:
             raise ValueError("nested too deeply") from None
+    # Python 3.14 can parse far deeper JSON than earlier versions before it
+    # gives up, so the limit is checked here too: same refusal on every version.
+    if _depth_over(data, MAX_IMPORT_DEPTH):
+        raise ValueError("nested too deeply")
     return import_data(conn, data)
+
+
+# A real export is about five levels deep; anything far past that is not one.
+MAX_IMPORT_DEPTH = 64
+
+
+def _depth_over(value, limit: int) -> bool:
+    """True when lists/dicts in `value` nest deeper than `limit` (no recursion)."""
+    stack = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, dict):
+            children = item.values()
+        elif isinstance(item, list):
+            children = item
+        else:
+            continue
+        if depth > limit:
+            return True
+        stack.extend((c, depth + 1) for c in children if isinstance(c, (dict, list)))
+    return False
